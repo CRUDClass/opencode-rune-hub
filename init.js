@@ -57,7 +57,7 @@ const STR = {
 		"row.agents": "Agents",
 		"row.agentsDesc": "List child sessions working under this one.",
 		"row.recent": "Turns directory",
-		"row.recentDesc": "Last 30 turns; click one to jump to it.",
+		"row.recentDesc": "All requests; click one to jump to that round.",
 		"row.lang": "Language",
 		"row.langDesc": "Language of the bar, panel and this page.",
 		"row.fontMono": "Monospace",
@@ -114,7 +114,7 @@ const STR = {
 		"row.agents": "子会话",
 		"row.agentsDesc": "列出当前会话下运行的子会话。",
 		"row.recent": "对话目录",
-		"row.recentDesc": "显示最近 30 轮，点击跳转到该轮。",
+		"row.recentDesc": "全部轮次，点击跳到该轮开头。",
 		"row.lang": "语言",
 		"row.langDesc": "状态条、面板和本页的语言。",
 		"row.fontMono": "等宽字体",
@@ -160,6 +160,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	const models = ctx.GetService("Models");
 	const timeline = ctx.GetService("Timeline");
 	const layout = ctx.GetService("Layout");
+	const server = ctx.GetService("Server");
 	const system = ctx.GetService("System");
 	const i18n = ctx.GetService("I18n");
 	const prefs = ctx.GetService("Store").Value("ui", DEFAULTS);
@@ -354,12 +355,37 @@ module.exports = plugin.defineWindow((ctx) => {
 		return kids;
 	}
 
-	function turnsOf(id) {
+	// One row per request. The host folds assistant runs into blocks and cannot put a
+	// chosen assistant row at the top, so the stable target is the user message that starts
+	// the round; the answer is shown under it and follows immediately after the jump.
+	function roundsOf(id) {
 		let turns = [];
 		try {
 			turns = timeline.Turns(id) || [];
 		} catch (_) {}
-		return turns.slice(-30).reverse();
+		const rounds = [];
+		let cur = null;
+		for (const turn of turns) {
+			if (turn.role === "user") {
+				if (cur) rounds.push(cur);
+				cur = {
+					id: turn.messageId,
+					ts: turn.timestamp,
+					text: turn.text || "",
+					reply: "",
+					replyTs: 0,
+					ids: [turn.messageId],
+				};
+			} else if (cur) {
+				cur.ids.push(turn.messageId);
+				if (!cur.reply && turn.text) {
+					cur.reply = turn.text;
+					cur.replyTs = turn.timestamp;
+				}
+			}
+		}
+		if (cur) rounds.push(cur);
+		return rounds.slice(-30).reverse();
 	}
 
 	function percentColor(pct) {
@@ -490,6 +516,90 @@ module.exports = plugin.defineWindow((ctx) => {
 		return renderBarInner(props);
 	}
 
+	const roundCache = new Map();
+	const ROUND_TTL = 60000;
+
+	// The host only hands over the loaded timeline window, so fetch the newest 30
+	// user messages from the server once a minute and build the directory from those.
+	function kickRounds(s) {
+		if (!server || !s || !s.id) return;
+		const hit = roundCache.get(s.id);
+		if (hit) {
+			// A finished turn can have added a round: refetch once when busy drops.
+			if (hit.wasBusy && !s.busy) hit.at = 0;
+			hit.wasBusy = s.busy;
+		}
+		if (hit && (hit.busy || Date.now() - hit.at < ROUND_TTL)) return;
+		const entry = hit || { at: 0, rounds: null, busy: false };
+		entry.busy = true;
+		roundCache.set(s.id, entry);
+		task.spawn(async () => {
+			try {
+				const out = [];
+				let cursor = null;
+				for (let page = 0; page < 8 && out.length < 300; page++) {
+					let path = "/api/session/" + encodeURIComponent(s.id) + "/message?type=user&limit=50&order=desc";
+					if (cursor) path += "&cursor=" + encodeURIComponent(cursor);
+					const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
+					if (!res || !res.ok || !res.json) break;
+					const rows = Array.isArray(res.json.data) ? res.json.data : [];
+					for (const m of rows) {
+						if (!m || !m.id) continue;
+						out.push({
+							id: m.id,
+							ts: (m.time && m.time.created) || 0,
+							text: m.text || "",
+							reply: "",
+							replyTs: 0,
+							ids: [m.id],
+						});
+					}
+					cursor = res.json.cursor;
+					if (!cursor || !rows.length) break;
+				}
+				if (out.length) {
+					entry.rounds = out;
+					entry.at = Date.now();
+				}
+			} catch (_) {
+			} finally {
+				entry.busy = false;
+				try { panel.Refresh(); } catch (_) {}
+			}
+		});
+	}
+
+	function linkRounds(s, rounds) {
+		try {
+			let prompt = null;
+			const extra = new Map();
+			const turns = timeline.Turns(s.id) || [];
+			for (const t of turns) {
+				if (!t) continue;
+				if (t.role === "user") prompt = t.messageId;
+				else if (t.role === "assistant" && prompt) {
+					const list = extra.get(prompt);
+					if (list) list.push(t.messageId);
+					else extra.set(prompt, [t.messageId]);
+				}
+			}
+			for (const r of rounds) {
+				const list = extra.get(r.id);
+				if (!list) continue;
+				for (const id of list) if (r.ids.indexOf(id) < 0) r.ids.push(id);
+			}
+		} catch (_) {}
+		return rounds;
+	}
+
+	function roundsFor(s) {
+		if (!s || !s.id) return [];
+		const hit = roundCache.get(s.id);
+		if (!hit || !hit.rounds || Date.now() - hit.at >= ROUND_TTL) kickRounds(s);
+		if (hit && hit.rounds && hit.rounds.length) return linkRounds(s, hit.rounds);
+		return roundsOf(s.id);
+	}
+
 	function renderPanel(props) {
 		const p = conf();
 		const s = pick(props ? props.sessionId : undefined);
@@ -597,8 +707,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		}
 
 		if (p.showTurns) {
-			const turns = turnsOf(s.id);
-			if (turns.length) {
+			const rounds = roundsFor(s);
+			if (rounds.length) {
 				let activeId = null;
 				try {
 					activeId = timeline.ActiveMessage();
@@ -608,18 +718,56 @@ module.exports = plugin.defineWindow((ctx) => {
 					ui.row({ w: "full", align: "center" }, [
 						txt(t("recent"), { size: 10, color: "text-weak", noWrap: true }),
 						ui.spacer(),
-						txt(String(turns.length), { size: 10, mono: true, color: "text-faint", noWrap: true }),
+						txt(String(rounds.length), { size: 10, mono: true, color: "text-faint", noWrap: true }),
 					]),
 				);
-				for (const turn of turns) {
-					const active = activeId === turn.messageId;
-					children.push(
-						ui.row(
+				const roundRows = [];
+				for (const round of rounds) {
+					const active = activeId ? round.ids.indexOf(activeId) >= 0 : false;
+					const lines = [
+						ui.row({ w: "full", gap: 6, align: "center" }, [
+							ui.row({ w: 16, align: "center" }, [
+								ui.box({
+									key: "hub-dash-" + round.id,
+									w: active ? 16 : 7,
+									h: 2,
+									radius: 1,
+									fill: active ? "text-chrome" : "border-weak",
+								}),
+							]),
+							txt(clock(round.ts), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }),
+							txt(oneLine(round.text), {
+								size: 10,
+								color: active ? "text-chrome" : "text-muted",
+								truncate: true,
+								grow: 1,
+								shrink: true,
+								minW: 0,
+							}),
+						]),
+					];
+					if (round.reply) {
+						lines.push(
+							ui.row({ w: "full", gap: 6, align: "center" }, [
+								txt(t("ai"), { size: 9, color: "text-faint", noWrap: true, w: 20 }),
+								txt(clock(round.replyTs), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }),
+								txt(oneLine(round.reply), {
+									size: 9,
+									color: "text-faint",
+									truncate: true,
+									grow: 1,
+									shrink: true,
+									minW: 0,
+								}),
+							]),
+						);
+					}
+					roundRows.push(
+						ui.col(
 							{
-								key: "hub-turn-" + turn.id,
+								key: "hub-round-" + round.id,
 								w: "full",
-								gap: 6,
-								align: "center",
+								gap: 2,
 								px: 6,
 								py: 4,
 								radius: 6,
@@ -628,35 +776,20 @@ module.exports = plugin.defineWindow((ctx) => {
 								selected: active,
 								onPress: () => {
 									try {
-										timeline.ScrollToMessage(s.id, turn.messageId);
+										timeline.ScrollToMessage(s.id, round.id, { highlight: true });
 									} catch (_) {}
 								},
 							},
-							[
-								txt(turn.role === "user" ? t("you") : t("ai"), {
-									size: 9,
-									color: "text-faint",
-									noWrap: true,
-									w: 20,
-								}),
-								txt(clock(turn.timestamp), {
-									size: 9,
-									mono: true,
-									tabular: true,
-									color: "text-faint",
-									noWrap: true,
-								}),
-								txt(oneLine(turn.text), {
-									size: 10,
-									color: active ? "text-chrome" : "text-muted",
-									truncate: true,
-									grow: 1,
-									shrink: true,
-								}),
-							],
+							lines,
 						),
 					);
 				}
+				children.push(
+					ui.col(
+						{ key: "hub-rounds-" + (rounds[0] ? rounds[0].id : "none"), w: "full", h: 300, gap: 2, scrollY: true, clip: true },
+						roundRows,
+					),
+				);
 			}
 		}
 
@@ -813,6 +946,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		render: () => renderSettings(),
 	});
 
+
 	function refresh() {
 		if (stopped) return;
 		try {
@@ -831,6 +965,11 @@ module.exports = plugin.defineWindow((ctx) => {
 	} catch (_) {}
 	try {
 		timeline.Changed.Connect(() => {
+			if (conf().showTurns) refresh();
+		});
+	} catch (_) {}
+	try {
+		timeline.ActiveMessageChanged.Connect(() => {
 			if (conf().showTurns) refresh();
 		});
 	} catch (_) {}
