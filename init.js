@@ -41,7 +41,7 @@ const STR = {
 		duration: "Duration",
 		messages: "Messages",
 		agents: "Agents",
-		recent: "Recent",
+		recent: "Turns",
 		you: "You",
 		ai: "AI",
 		tokens: "tokens",
@@ -56,8 +56,8 @@ const STR = {
 		"row.panelDesc": "Open the Hub panel when you switch sessions.",
 		"row.agents": "Agents",
 		"row.agentsDesc": "List child sessions working under this one.",
-		"row.recent": "Recent turns",
-		"row.recentDesc": "Show the last five turns in the panel.",
+		"row.recent": "Turns directory",
+		"row.recentDesc": "Last 30 turns; click one to jump to it.",
 		"row.lang": "Language",
 		"row.langDesc": "Language of the bar, panel and this page.",
 		"row.fontMono": "Monospace",
@@ -98,7 +98,7 @@ const STR = {
 		duration: "时长",
 		messages: "消息",
 		agents: "子会话",
-		recent: "最近",
+		recent: "对话目录",
 		you: "你",
 		ai: "AI",
 		tokens: "tokens",
@@ -113,8 +113,8 @@ const STR = {
 		"row.panelDesc": "切换会话时打开 Hub 面板。",
 		"row.agents": "子会话",
 		"row.agentsDesc": "列出当前会话下运行的子会话。",
-		"row.recent": "最近对话",
-		"row.recentDesc": "在面板中显示最后五轮对话。",
+		"row.recent": "对话目录",
+		"row.recentDesc": "显示最近 30 轮，点击跳转到该轮。",
 		"row.lang": "语言",
 		"row.langDesc": "状态条、面板和本页的语言。",
 		"row.fontMono": "等宽字体",
@@ -145,7 +145,7 @@ const DEFAULTS = {
 	showBar: true,
 	showPanel: true,
 	showAgents: true,
-	showRecent: false,
+	showTurns: true,
 	fontMono: false,
 	fontScale: 1,
 	warnAt: 70,
@@ -160,7 +160,6 @@ module.exports = plugin.defineWindow((ctx) => {
 	const models = ctx.GetService("Models");
 	const timeline = ctx.GetService("Timeline");
 	const layout = ctx.GetService("Layout");
-	const menu = ctx.GetService("Menu");
 	const system = ctx.GetService("System");
 	const i18n = ctx.GetService("I18n");
 	const prefs = ctx.GetService("Store").Value("ui", DEFAULTS);
@@ -355,12 +354,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		return kids;
 	}
 
-	function recentOf(id) {
+	function turnsOf(id) {
 		let turns = [];
 		try {
 			turns = timeline.Turns(id) || [];
 		} catch (_) {}
-		return turns.slice(-5).reverse();
+		return turns.slice(-30).reverse();
 	}
 
 	function percentColor(pct) {
@@ -597,9 +596,13 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 		}
 
-		if (p.showRecent) {
-			const turns = recentOf(s.id);
+		if (p.showTurns) {
+			const turns = turnsOf(s.id);
 			if (turns.length) {
+				let activeId = null;
+				try {
+					activeId = timeline.ActiveMessage();
+				} catch (_) {}
 				children.push(rule());
 				children.push(
 					ui.row({ w: "full", align: "center" }, [
@@ -609,29 +612,49 @@ module.exports = plugin.defineWindow((ctx) => {
 					]),
 				);
 				for (const turn of turns) {
+					const active = activeId === turn.messageId;
 					children.push(
-						ui.row({ w: "full", gap: 6, align: "center" }, [
-							txt(turn.role === "user" ? t("you") : t("ai"), {
-								size: 9,
-								color: "text-faint",
-								noWrap: true,
-								w: 20,
-							}),
-							txt(clock(turn.timestamp), {
-								size: 9,
-								mono: true,
-								tabular: true,
-								color: "text-faint",
-								noWrap: true,
-							}),
-							txt(oneLine(turn.text), {
-								size: 10,
-								color: "text-muted",
-								truncate: true,
-								grow: 1,
-								shrink: true,
-							}),
-						]),
+						ui.row(
+							{
+								key: "hub-turn-" + turn.id,
+								w: "full",
+								gap: 6,
+								align: "center",
+								px: 6,
+								py: 4,
+								radius: 6,
+								hover: "surface-2",
+								press: "surface-3",
+								selected: active,
+								onPress: () => {
+									try {
+										timeline.ScrollToMessage(s.id, turn.messageId);
+									} catch (_) {}
+								},
+							},
+							[
+								txt(turn.role === "user" ? t("you") : t("ai"), {
+									size: 9,
+									color: "text-faint",
+									noWrap: true,
+									w: 20,
+								}),
+								txt(clock(turn.timestamp), {
+									size: 9,
+									mono: true,
+									tabular: true,
+									color: "text-faint",
+									noWrap: true,
+								}),
+								txt(oneLine(turn.text), {
+									size: 10,
+									color: active ? "text-chrome" : "text-muted",
+									truncate: true,
+									grow: 1,
+									shrink: true,
+								}),
+							],
+						),
 					);
 				}
 			}
@@ -657,27 +680,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		return ui.row({ w: CONTROL_W, justify: "end", align: "center" }, [child]);
 	}
 
-	// A fixed-width stand-in for `ui.select`, which cannot be widened by the host.
-	function choice(id, value, options, onChange) {
-		const current = options.find((o) => o.value === value) || options[0];
-		const key = "hub-choice-" + id;
-		return control(ui.button({
-			key: key,
-			text: current ? current.label : String(value),
-			variant: "outline",
-			size: "small",
-			w: CONTROL_W,
-			onPress: async () => {
-				const picked = await menu.OpenAsync({
-					anchorKey: key,
-					minWidth: CONTROL_W,
-					items: options.map((o) => ({ id: o.value, title: o.label, checked: o.value === value })),
-				});
-				if (picked != null) onChange(picked);
-			},
-		}));
-	}
-
 	function switchRow(key, title, description) {
 		return ui.settingsRow(
 			{ id: "hub." + key, title: title, description: description },
@@ -693,10 +695,18 @@ module.exports = plugin.defineWindow((ctx) => {
 	function selectRow(id, title, description, value, options) {
 		return ui.settingsRow(
 			{ id: id, title: title, description: description },
-			choice(id, value, options, (picked) => {
-				const key = id.replace("hub.", "");
-				setPref(key, key === "fontScale" ? Number(picked) : picked);
-			}),
+			control(ui.select({
+				key: "hub-select-" + id,
+				label: title,
+				options: options,
+				value: value,
+				onChange: (event) => {
+					if (event && event.value !== undefined) {
+						const key = id.replace("hub.", "");
+						setPref(key, key === "fontScale" ? Number(event.value) : event.value);
+					}
+				},
+			})),
 		);
 	}
 
@@ -716,10 +726,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		const options = values.map((v) => ({ value: String(v), label: v + "%" }));
 		return ui.settingsRow(
 			{ id: "hub." + key, title: title, description: t("row.thresholdDesc") },
-			choice(key, String(conf()[key]), options, (picked) => {
-				const n = Number(picked);
-				if (n > 0) setPref(key, n);
-			}),
+			control(ui.select({
+				key: "hub-select-" + key,
+				label: title,
+				options: options,
+				value: String(conf()[key]),
+				onChange: (event) => {
+					const n = Number(event.value);
+					if (n > 0) setPref(key, n);
+				},
+			})),
 		);
 	}
 
@@ -740,7 +756,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			]),
 			ui.settingsList({ title: t("sec.content") }, [
 				switchRow("showAgents", t("row.agents"), t("row.agentsDesc")),
-				switchRow("showRecent", t("row.recent"), t("row.recentDesc")),
+				switchRow("showTurns", t("row.recent"), t("row.recentDesc")),
 			]),
 			ui.settingsList({ title: t("sec.colors") }, [
 				colorRow("accent", t("row.accent"), t("row.accentDesc")),
@@ -787,7 +803,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "hub.showBar", title: "Bottom bar", keywords: "hub bar hud" },
 			{ id: "hub.showPanel", title: "Auto-open panel", keywords: "hub panel open" },
 			{ id: "hub.showAgents", title: "Agents", keywords: "hub agents" },
-			{ id: "hub.showRecent", title: "Recent turns", keywords: "hub recent turns" },
+			{ id: "hub.showTurns", title: "Turns directory", keywords: "hub turns recent jump" },
 			{ id: "hub.accent", title: "Accent", keywords: "hub color accent" },
 			{ id: "hub.warnColor", title: "Warning colour", keywords: "hub color warning" },
 			{ id: "hub.dangerColor", title: "Danger colour", keywords: "hub color danger" },
@@ -815,7 +831,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	} catch (_) {}
 	try {
 		timeline.Changed.Connect(() => {
-			if (conf().showRecent) refresh();
+			if (conf().showTurns) refresh();
 		});
 	} catch (_) {}
 

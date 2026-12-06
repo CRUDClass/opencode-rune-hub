@@ -12,7 +12,7 @@ One window plugin, two surfaces, one snapshot — the bar and the panel always s
   - context usage with a segment gauge and the model's context limit
   - cost, duration and message count
   - child sessions (agents), busy first
-  - recent turns (optional)
+  - turns directory — last 30 turns, the current one highlighted; click a row to jump back to it
 - **Bilingual UI** — 中文 / English, follows the app language by default.
 - **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode and text size.
 - **Live** — refreshes on session and route changes, plus a 30 s ticker for duration; no polling of the model.
@@ -49,7 +49,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 - Language (中文 / English)
 - Bottom bar, auto-open panel
 - Monospace font, text size (small / normal / large)
-- Agents, recent turns
+- Agents, turns directory
 - Accent, warning and danger colours
 - Warning / danger thresholds (context %)
 
@@ -63,6 +63,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 
 - **Context** is the size of the last request (input + output + reasoning + cache), divided by the model's context limit. It is not a cumulative token count.
 - **Cost** is the session's cumulative cost, as reported by the host.
+- **Turns** lists the last 30 turns of the routed session. Clicking one scrolls the conversation to that message; the highlight can lag until the next refresh (at most 30 s).
 - Git status, rate limits, tool names and todos are not shown because the Rune plugin API does not expose them.
 - Tested on macOS with Rune `0.0.0-dev-1402` (contract 1.15). Windows and Linux should work but are untested.
 
