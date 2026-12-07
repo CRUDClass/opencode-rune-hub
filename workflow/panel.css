@@ -1,0 +1,20 @@
+:root { color-scheme: light dark; font: 11px system-ui, sans-serif; }
+body { margin: 0; }
+html, body, #root, main, .canvas { height: 100%; width: 100%; }
+body { overflow: hidden; }
+.react-flow__controls { margin: 5px; }
+.react-flow__controls-button { width: 25px; height: 25px; }
+.react-flow__handle { visibility: hidden; }
+.turn, .tool { box-sizing: border-box; border: 1px solid #8492a75c; border-radius: 7px; background: var(--hub-workflow-background, Canvas); color: CanvasText; }
+.turn { width: 58px; height: 54px; display: grid; place-content: center; justify-items: center; gap: 3px; font-size: 10px; }
+.turn svg { color: #6688bd; }
+.tool { width: 100%; min-height: 56px; display: grid; justify-items: center; align-content: center; gap: 3px; padding: 5px; text-align: center; }
+.tool svg { flex: none; color: var(--status); }
+.tool-copy { width: 100%; min-width: 0; display: grid; }
+.tool strong, .tool small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tool strong { font-size: 10px; font-weight: 600; }
+.tool small { font-size: 9px; color: GrayText; font-variant-numeric: tabular-nums; }
+.active-edge { animation: flow .75s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -8; } }
+.reduced .active-edge { animation: none; }
+@media (prefers-reduced-motion: reduce) { .active-edge { animation: none; } .motion { display: none; } }

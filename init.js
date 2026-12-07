@@ -5,6 +5,8 @@
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
+let workflowHtml;
+try { workflowHtml = require("./workflow-bundle.js"); } catch (_) {}
 
 const STATUS = {
 	idle: { key: "idle", color: "#8B949E" },
@@ -161,6 +163,10 @@ module.exports = plugin.defineWindow((ctx) => {
 	const timeline = ctx.GetService("Timeline");
 	const layout = ctx.GetService("Layout");
 	const server = ctx.GetService("Server");
+	const images = ctx.GetService("Images");
+	const embeds = ctx.GetService("Embeds");
+	const theme = ctx.GetService("Theme");
+	const app = ctx.GetService("App");
 	const system = ctx.GetService("System");
 	const i18n = ctx.GetService("I18n");
 	const prefs = ctx.GetService("Store").Value("ui", DEFAULTS);
@@ -435,6 +441,52 @@ module.exports = plugin.defineWindow((ctx) => {
 		return ui.row({ gap: 1, align: "center" }, cells);
 	}
 
+	const rateCache = new Map();
+	const RATE_TTL = 60000;
+
+	// Token throughput of the last finished assistant step. The in-flight step has
+	// no token counts yet, so the bar shows the newest completed rate.
+	function kickRate(s) {
+		if (!server || !s || !s.id) return;
+		const hit = rateCache.get(s.id);
+		if (hit) {
+			// The answer that just finished is the one whose rate we want: refetch once.
+			if (hit.wasBusy && !s.busy) hit.at = 0;
+			hit.wasBusy = s.busy;
+		}
+		const ttl = s.busy ? 15000 : RATE_TTL;
+		if (hit && (hit.fetching || now() - hit.at < ttl)) return;
+		rateCache.set(s.id, { at: now(), value: hit ? hit.value : null, fetching: true, wasBusy: s.busy });
+		task.spawn(async () => {
+			let value = null;
+			try {
+				const path = "/api/session/" + s.id + "/message?type=assistant&limit=5&order=desc";
+				const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
+				const rows = (res && res.ok && res.json && res.json.data) || [];
+				for (const m of rows) {
+					const tk = m && m.tokens;
+					const tm = m && m.time;
+					if (!tk || !tm || !tm.firstToken || !tm.streamed) continue;
+					const secs = (tm.streamed - tm.firstToken) / 1000;
+					if (secs > 0) {
+						value = ((tk.output || 0) + (tk.reasoning || 0)) / secs;
+						break;
+					}
+				}
+			} catch (_) {}
+			rateCache.set(s.id, { at: now(), value, fetching: false, wasBusy: s.busy });
+			try {
+				if (bar) bar.Refresh();
+			} catch (_) {}
+		});
+	}
+
+	function rateOf(s) {
+		kickRate(s);
+		const hit = rateCache.get(s.id);
+		return hit && typeof hit.value === "number" && hit.value > 0 ? hit.value : null;
+	}
+
 	function renderEmpty() {
 		return ui.col({ w: "full", h: "full", pad: 16, gap: 8, align: "center", justify: "center" }, [
 			txt(t("empty.title"), { size: 12, weight: "medium", color: "text-weak" }),
@@ -456,7 +508,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		const total = usageOf(s);
 		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
 		const color = pct === null ? "text-faint" : percentColor(pct);
-		const kids = childrenOf(s.id);
 		const sep = () => txt("│", { size: 10, color: "#8B949E" });
 
 		const parts = [
@@ -484,19 +535,20 @@ module.exports = plugin.defineWindow((ctx) => {
 		];
 		if (pct !== null) parts.push(segmentBar(pct, color, 10, 5));
 		parts.push(sep());
+		const rate = rateOf(s);
+		parts.push(
+			txt(rate === null ? "— tok/s" : i18n.Number(rate, { maxFraction: 1 }) + " tok/s", {
+				size: 10,
+				mono: true,
+				tabular: true,
+				color: rate === null ? "text-faint" : "text-muted",
+				noWrap: true,
+			}),
+		);
+		parts.push(sep());
 		parts.push(txt(money(s.cost || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }));
-		if (kids.length) {
-			parts.push(sep());
-			parts.push(
-				txt(agentCount(kids.length), {
-					size: 10,
-					mono: true,
-					color: "text-muted",
-					noWrap: true,
-				}),
-			);
-		}
-
+		parts.push(sep());
+		parts.push(txt(t("messages") + " " + String(s.messages || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }));
 		parts.push(ui.spacer());
 		parts.push(
 			txt(duration(now() - (s.created || s.updated || now())), {
@@ -600,6 +652,249 @@ module.exports = plugin.defineWindow((ctx) => {
 		return roundsOf(s.id);
 	}
 
+	const workflowCache = new Map();
+	const workflowImage = {};
+	const workflowEmbed = { retryAt: 0 };
+	const workflowColors = { streaming: "#8B949E", running: "#D29922", completed: "#3FB950", error: "#F85149" };
+
+	async function loadWorkflow(s) {
+		const calls = [];
+		let cursor;
+		let prompt = null;
+		// shortcut: at most three recent pages per refresh; add historical paging if needed.
+		for (let page = 0; page < 3; page++) {
+			let path = "/api/session/" + encodeURIComponent(s.id) + "/message?limit=20&order=desc";
+			if (cursor) path += "&cursor=" + encodeURIComponent(cursor);
+			const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
+			if (!res?.ok || !Array.isArray(res.json?.data)) throw new Error("Workflow messages unavailable");
+			for (const message of res.json.data) {
+				if (message.type === "user") {
+					prompt = message;
+					break;
+				}
+				if (message.type !== "assistant" || !Array.isArray(message.content)) continue;
+				for (const part of message.content) {
+					if (part.type !== "tool" || typeof part.name !== "string") continue;
+					const name = part.name.toLowerCase().replace(/[-.]/g, "_");
+					const kind = workflowKinds.find((item) => item.tools.test(name));
+					if (name.trim()) calls.push({ id: part.id, name: part.name, status: part.state?.status, time: part.time, icon: kind?.icon || mcpIcon });
+				}
+			}
+			cursor = res.json.cursor;
+			if (prompt || !cursor || !res.json.data.length) break;
+		}
+		calls.sort((a, b) => (a.time?.created ?? a.time?.ran ?? 0) - (b.time?.created ?? b.time?.ran ?? 0));
+		return { prompt, calls: calls.slice(-12) };
+	}
+
+	function workflowFor(s) {
+		const key = JSON.stringify([s.serverId, s.id]);
+		let entry = workflowCache.get(key);
+		if (!entry) {
+			entry = { next: 0 };
+			workflowCache.set(key, entry);
+		}
+		if (!entry.fetching && (now() >= entry.next || entry.wasBusy !== s.busy || (now() >= entry.changedAt && entry.version !== s.messagesVersion)) && server) {
+			entry.fetching = true;
+			const busy = s.busy;
+			entry.wasBusy = busy;
+			entry.version = s.messagesVersion;
+			task.spawn(async () => {
+				try {
+					const next = await loadWorkflow(s);
+					const prior = new Map(entry.value?.calls.map((call) => [call.id, call.status]));
+					for (const call of next.calls) {
+						const previous = prior.get(call.id);
+						const finished = call.status === "completed" || call.status === "error";
+						if (finished && previous && previous !== call.status && previous !== "completed" && previous !== "error") call.pulse = "return";
+						else if (finished && !prior.has(call.id) && entry.value) call.pulse = "both";
+						else if (!finished && !prior.has(call.id)) call.pulse = "call";
+					}
+					entry.value = next;
+					entry.revision = (entry.revision || 0) + 1;
+					entry.error = false;
+				} catch (_) {
+					entry.error = true;
+				} finally {
+					entry.fetching = false;
+					entry.changedAt = now() + 5000;
+					entry.next = now() + (busy ? 5000 : 30000);
+					if (!stopped) panel.Refresh();
+				}
+			});
+		}
+		return entry;
+	}
+
+	const workflowHeight = 200;
+	const workflowNodeWidth = 104;
+	const workflowRootIcon = {
+		inner: "M180 240H60V120H180V240Z",
+		code: "M180 60H60V240H180V60ZM240 300H0V0H240V300Z",
+	};
+	const mcpIcon = "M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8zm6 9v4";
+	const workflowKinds = [
+		{ tools: /^(?:mcp_+)?codegr(?:aph|ade)(_|$)/, icon: "M6 12h5m2-1 4-5m-4 7 4 5M4 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0zm6 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0zm6-7a2 2 0 1 0 4 0 2 2 0 1 0-4 0zm0 14a2 2 0 1 0 4 0 2 2 0 1 0-4 0z" },
+		{ tools: /^(read|write|edit|apply_patch)$/, icon: "M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6" },
+		{ tools: /^(glob|grep|search|list_files|rg)$/, icon: "M4 7h6l2 2h8v9H4z" },
+		{ tools: /^(bash|shell|terminal|exec|run|build|test)(_|$)/, icon: "M5 7l5 5-5 5m8 0h6" },
+		{ tools: /^(web|browser|fetch|http)(_|$)|^web(fetch|search)$/, icon: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16m-8-8c4 4 4 12 0 16m0-16c-4 4-4 12 0 16" },
+		{ tools: /^(task|subagent|agent|todo|todowrite|todoread)(_|$)/, icon: "M12 5v4m-6 5v-3h12v3m-6-5v5M4 15h4v4H4zm6 0h4v4h-4zm6 0h4v4h-4z" },
+	];
+
+	function workflowGeometry(rows, width, background) {
+		const center = width / 2;
+		const branches = rows.map((row) => {
+			const path = row.path;
+			const returned = row.status === "completed" || row.status === "error";
+			return `<path d="${path}" fill="none" stroke="${row.color}" stroke-opacity="${row.active ? 0.9 : 0.52}"${returned ? ' stroke-dasharray="3 5"' : ''}/>`;
+		}).join('');
+		const icons = rows.map((row) => {
+			const bounds = `x="${row.left}" y="${row.top}" width="${workflowNodeWidth}" height="56" rx="7"`;
+			return `<rect ${bounds} fill="${background}"/><rect ${bounds} fill="${row.color}" fill-opacity=".07" stroke="${row.color}" stroke-opacity=".32"/><path d="${row.icon}" transform="translate(${row.left + (workflowNodeWidth - 18) / 2} ${row.top + 5}) scale(.75)" fill="none" stroke="${row.color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+		}).join('');
+		return branches + icons + `<g transform="translate(${center - 8} 6) scale(.0666667)" fill="#6688BD"><path d="${workflowRootIcon.inner}" opacity=".42"/><path d="${workflowRootIcon.code}"/></g>`;
+	}
+
+	function workflowGraph(rows, zh, scope, revision, availableWidth) {
+		const columns = Math.min(3, rows.length, Math.max(1, Math.floor((availableWidth - 16) / 120)));
+		const width = columns * 120 + 16;
+		const center = width / 2;
+		const height = Math.max(workflowHeight, 88 + Math.ceil(rows.length / columns) * 70);
+		const entries = rows.map((row, index) => {
+			const level = Math.floor(index / columns);
+			const left = 16 + (index % columns) * 120;
+			const top = 96 + level * 70;
+			const x = left + workflowNodeWidth / 2;
+			const bend = (56 + top) / 2;
+			const path = `M${center} 56 C${center} ${bend} ${x} ${bend} ${x} ${top}`;
+			const reverse = `M${x} ${top} C${x} ${bend} ${center} ${bend} ${center} 56`;
+			return { ...row, left, top, path, reverse };
+		});
+		const rootLabel = "OpenCode";
+		const dark = !!theme?.IsDark?.();
+		const resolved = theme?.Resolve?.("bg-base");
+		const background = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(resolved)
+			? resolved.slice(0, 7)
+			: dark ? "#202020" : "#ffffff";
+		const payload = {
+			type: "hub-workflow", scope, revision, label: rootLabel, rootIcon: workflowRootIcon,
+			description: zh ? "工具调用分支" : "Tool call branches",
+			reduced: !!app?.ReducedMotion?.(), dark, background,
+			rows: entries, layout: { nodeWidth: workflowNodeWidth, width },
+		};
+		if (workflowHtml && embeds?.Available()) {
+			const state = workflowEmbed.id && embeds.State(workflowEmbed.id);
+			if (state?.status === "ready") {
+				const stamp = JSON.stringify(payload);
+				if (workflowEmbed.renderedScope === scope) {
+					if (workflowEmbed.stamp !== stamp && embeds.PostMessage(workflowEmbed.id, payload)) workflowEmbed.stamp = stamp;
+					return ui.col({ w: "full", h: workflowHeight, minH: workflowHeight, shrink: false, clip: true }, [ui.embed({ w: "full", h: "full", embed: workflowEmbed.id })]);
+				}
+				if (embeds.EvalAsync && !workflowEmbed.checking && now() >= (workflowEmbed.checkAfter || 0)) {
+					const id = workflowEmbed.id;
+					workflowEmbed.checking = true;
+					task.spawn(async () => {
+						try {
+							const mounted = await embeds.EvalAsync(id, `(() => {
+								window.dispatchEvent(new CustomEvent('opencode:message', { detail: ${stamp} }));
+								return !!document.querySelector('.react-flow');
+							})()`);
+							if (mounted && workflowEmbed.id === id) {
+								workflowEmbed.renderedScope = scope;
+								workflowEmbed.stamp = stamp;
+							}
+						} catch (_) {
+						} finally {
+							workflowEmbed.checking = false;
+							workflowEmbed.checkAfter = now() + 2000;
+							if (!stopped && workflowEmbed.renderedScope === scope) panel.Refresh();
+						}
+					});
+				} else if (!embeds.EvalAsync && workflowEmbed.stamp !== stamp && embeds.PostMessage(workflowEmbed.id, payload)) {
+					workflowEmbed.stamp = stamp;
+				}
+			} else {
+				if (state?.status === "error" || state?.status === "unavailable" || state?.status === "closed") {
+					embeds.Close(workflowEmbed.id);
+					workflowEmbed.id = null;
+					workflowEmbed.stamp = null;
+					workflowEmbed.renderedScope = null;
+					workflowEmbed.retryAt = now() + 30000;
+				}
+				if (!workflowEmbed.id && !workflowEmbed.pending && now() >= workflowEmbed.retryAt) {
+					workflowEmbed.pending = true;
+					task.spawn(async () => {
+						try {
+							const id = await embeds.CreateAsync({ html: workflowHtml, width: 280, height: workflowHeight, backgroundColor: "bg-base" });
+							if (stopped) embeds.Close(id);
+							else workflowEmbed.id = id;
+						} catch (_) {
+							workflowEmbed.retryAt = now() + 30000;
+						} finally {
+							workflowEmbed.pending = false;
+							if (!stopped) panel.Refresh();
+						}
+					});
+				}
+			}
+		}
+		const geometry = workflowGeometry(entries, width, background);
+		if (workflowImage.geometry !== geometry) {
+			if (workflowImage.id) images.Release(workflowImage.id);
+			workflowImage.geometry = geometry;
+			workflowImage.id = images?.FromSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${geometry}</svg>`);
+		}
+		return ui.col({ w: "full", gap: 4 }, [
+			txt(zh ? "静态预览" : "Static preview", { size: 9, color: "text-faint" }),
+			ui.col({ w: "full", h: workflowHeight, minH: workflowHeight, shrink: false, scrollY: true, clip: true, align: "center" }, [
+				ui.box({ w: width, minW: width, h: height, shrink: false }, [
+					workflowImage.id ? ui.image({ image: workflowImage.id, w: width, h: height }) : null,
+					ui.row({ w: width, justify: "center", pin: { left: 0, top: 29 } }, [
+						txt(rootLabel, { color: "text-muted", size: 9 }),
+					]),
+					...entries.map((row) => ui.col({ w: workflowNodeWidth, pin: { left: row.left, top: row.top + 24 }, px: 4, align: "center", gap: 2 }, [
+						txt(row.name, { size: 10, truncate: true, w: "full", textAlign: "center" }),
+						txt(row.detail, { size: 9, color: row.color, noWrap: true }),
+					])),
+				]),
+			]),
+		]);
+	}
+
+	function renderWorkflow(s, width) {
+		const zh = lang() === "zh";
+		const entry = workflowFor(s);
+		const { prompt, calls = [] } = entry.value || {};
+		const title = txt(zh ? "任务工作流" : "Workflow", { size: 10, color: "text-weak" });
+		if (entry.error || !entry.value || !calls.length) {
+			const message = entry.error ? (zh ? "暂时无法读取工具调用" : "Tool calls unavailable")
+				: entry.value ? (zh ? "本轮暂无工具调用" : "No tool calls this turn") : (zh ? "正在读取工具调用…" : "Loading tool calls…");
+			return ui.col({ w: "full", gap: 6 }, [title, txt(message, { size: 10, color: "text-faint" })]);
+		}
+		const states = zh ? { streaming: "接收参数", running: "运行中", completed: "完成", error: "失败" }
+			: { streaming: "Receiving", running: "Running", completed: "Done", error: "Failed" };
+		const rows = calls.map((call, index) => {
+			const { ran, completed } = call.time || {};
+			const elapsed = Number.isFinite(ran) && Number.isFinite(completed) && completed >= ran ? completed - ran : null;
+			const timing = elapsed === null ? "" : elapsed < 1000 ? ` · ${elapsed} ms` : ` · ${(elapsed / 1000).toFixed(1)} s`;
+			return {
+				id: `call-${call.id || index}`,
+				name: call.name,
+				icon: call.icon,
+				status: call.status,
+				pulse: call.pulse,
+				color: Object.hasOwn(workflowColors, call.status) ? workflowColors[call.status] : "#8B949E",
+				active: s.busy && (call.status === "running" || call.status === "streaming"),
+				detail: (Object.hasOwn(states, call.status) ? states[call.status] : "—") + timing,
+			};
+		});
+		return ui.col({ w: "full", gap: 6 }, [
+			title,
+			workflowGraph(rows, zh, JSON.stringify([s.serverId, s.id, prompt?.id]), entry.revision, width),
+		]);
+	}
+
 	function renderPanel(props) {
 		const p = conf();
 		const s = pick(props ? props.sessionId : undefined);
@@ -608,9 +903,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		const width = (props && props.width) || 300;
 		const status = statusOf(s);
 		const model = modelOf(s);
-		const total = usageOf(s);
-		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
-		const color = pct === null ? "text-faint" : percentColor(pct);
 		const updated = s.updated || now();
 
 		const children = [
@@ -642,33 +934,6 @@ module.exports = plugin.defineWindow((ctx) => {
 				truncate: true,
 				w: "full",
 			}),
-			rule(),
-			ui.row({ w: "full", align: "end" }, [
-				txt(t("context"), { size: 10, color: "text-weak", noWrap: true }),
-				ui.spacer(),
-				txt(pct === null ? "—" : Math.round(pct) + "%", {
-					size: 20,
-					mono: true,
-					tabular: true,
-					color: pct === null ? "text-faint" : color,
-					noWrap: true,
-				}),
-			]),
-			pct === null
-				? txt(t("noLimit"), { size: 9, color: "#8B949E" })
-				: segmentBar(pct, color, width < 280 ? 18 : 24, null),
-			ui.row({ w: "full", align: "center" }, [
-				txt(
-					model.limit > 0 ? compact(total) + " / " + compact(model.limit) : compact(total) + " " + t("tokens"),
-					{ size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true },
-				),
-				ui.spacer(),
-				txt(t("lastStep"), { size: 9, color: "text-faint", noWrap: true }),
-			]),
-			rule(),
-			fact(t("cost"), money(s.cost || 0)),
-			fact(t("duration"), duration(now() - (s.created || updated))),
-			fact(t("messages"), String(s.messages || 0)),
 		];
 
 		if (p.showAgents) {
@@ -705,6 +970,8 @@ module.exports = plugin.defineWindow((ctx) => {
 				}
 			}
 		}
+
+		children.push(rule(), renderWorkflow(s, width - (width < 280 ? 20 : 28)));
 
 		if (p.showTurns) {
 			const rounds = roundsFor(s);
@@ -1005,9 +1272,12 @@ module.exports = plugin.defineWindow((ctx) => {
 	});
 
 	task.spawn(async () => {
+		let ticks = 0;
 		while (!stopped) {
-			await task.wait(30);
-			refresh();
+			await task.wait(5);
+			if (!stopped && sessions.Routed()?.busy) panel.Refresh();
+			if (stopped) break;
+			if (++ticks % 6 === 0) refresh();
 		}
 	});
 
@@ -1038,7 +1308,20 @@ module.exports = plugin.defineWindow((ctx) => {
 		run: () => layout.OpenSettings("hub"),
 	});
 
+	embeds?.Changed.Connect((id) => {
+		if (!stopped && id === workflowEmbed.id) panel.Refresh();
+	});
+	embeds?.Message?.Connect((id, event) => {
+		if (stopped || id !== workflowEmbed.id || event?.type !== "hub-workflow-rendered") return;
+		workflowEmbed.renderedScope = event.scope;
+		panel.Refresh();
+	});
+	theme?.Changed?.Connect(() => panel.Refresh());
+	app?.ReducedMotionChanged.Connect(() => panel.Refresh());
+
 	ctx.Disposing.Connect(() => {
 		stopped = true;
+		if (workflowEmbed.id) embeds.Close(workflowEmbed.id);
+		if (workflowImage.id) images.Release(workflowImage.id);
 	});
 });
