@@ -27,7 +27,12 @@ One window plugin, two surfaces, one snapshot — the bar and the panel always s
 
 ## Install
 
-Copy this folder into the Rune plugins directory so that the folder is named `opencode-hub` (it must match the manifest id):
+Clone the repository anywhere, then publish it into the Rune plugins directory with the bundled script (the target folder must be named `opencode-hub` to match the manifest id):
+
+```sh
+git clone https://github.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode-rune-hub
+~/Develop/opencode-rune-hub/install.sh
+```
 
 | Platform | Path |
 | --- | --- |
@@ -35,10 +40,7 @@ Copy this folder into the Rune plugins directory so that the folder is named `op
 | Linux | `~/.local/share/rune-opencode/plugins/opencode-hub` |
 | Windows | `%APPDATA%\rune-opencode\plugins\opencode-hub` |
 
-```sh
-git clone https://github.com/CRUDClass/opencode-rune-hub.git \
-  "$HOME/Library/Application Support/rune-opencode/plugins/opencode-hub"
-```
+`install.sh` copies `init.js`, `plugin.toml`, `workflow-bundle.js`, `WORKFLOW-LICENSES.txt` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or `workflow/`. Pass the platform path as the first argument on Linux or macOS; on Windows copy those five entries by hand.
 
 Then reload: **Settings › Extensions › Plugins › Reload**, or restart Rune.
 
