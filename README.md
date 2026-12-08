@@ -2,7 +2,7 @@
 
 A slim status bar, a side panel and a few quiet extras for [OpenCode (Rune)](https://opencode.ai), showing the routed session at a glance: status, model, context, cost, duration, child agents, every request you have sent, the current turn’s tool calls, uncommitted changes, the todo list and what each turn cost.
 
-One window plugin, five surfaces, one snapshot — the bar, the panel, the assistant footer, the title chip and the composer pill always show the same numbers.
+One window plugin, four surfaces, one snapshot — the bar, the panel, the assistant footer and the title chip always show the same numbers.
 
 ## Features
 
@@ -18,7 +18,6 @@ One window plugin, five surfaces, one snapshot — the bar, the panel, the assis
 - **Assistant footer** — the same receipt under every assistant message: tool count, tokens and wall time for that turn.
 - **Workflow canvas** — the current turn’s tool calls under the OpenCode mark, on a React Flow canvas: drag to pan, pinch or Ctrl-scroll to zoom. A branch carries a moving packet while its call runs and a dashed return line once it finishes; nodes are laid out in rows that fit the panel, a lone call gets a wider card, and the canvas follows the app theme.
 - **Title chip** — while the routed session is busy, the title bar shows its context percentage and token rate; click it to open the panel.
-- **Composer pill** — `Hub 23%` beside the composer, tinted by the same warning/danger thresholds. Its menu opens the panel, toggles the bar, opens changes, copies the session id and opens settings.
 - **Bilingual UI** — 中文 / English, follows the app language by default.
 - **Feedback** — a notification when a turn finishes while the window is in the background, a two-tone chime synthesised in the plugin (no audio asset), and a keep-awake lock while the session is busy. Each has its own switch.
 - **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode and text size.
@@ -70,7 +69,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 - Bottom bar, auto-open panel
 - Monospace font, text size (small / normal / large)
 - Agents, turns directory, changes, todos, receipts
-- Notification, chime, keep awake, title chip, composer pill
+- Notification, chime, keep awake, title chip
 - Accent, warning and danger colours
 - Warning / danger thresholds (context %)
 - Check for updates (and the version row that runs it)

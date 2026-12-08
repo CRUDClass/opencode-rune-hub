@@ -295,7 +295,7 @@ async function settle(rounds) {
 	const settings = calls.settings.render();
 	check("settings renders", !!settings);
 	check("settings shows feedback section", texts(settings).includes("Feedback"));
-	check("settings has pill switch", texts(settings).includes("Composer pill"));
+	check("settings drops pill switch", !texts(settings).includes("Composer pill"));
 
 	const footerSpec = calls.slots.find((s) => s.at === "session.message.footer");
 	check("footer slot registered", !!footerSpec);
@@ -306,11 +306,7 @@ async function settle(rounds) {
 
 	const title = calls.title.show();
 	check("titlebar shows while busy", !!title && title.label.includes("%"), title && title.label);
-
-	const pill = calls.pill.show({ sessionId: "ses_1", directory: "/tmp/project" });
-	check("pill renders", !!pill && pill.label.startsWith("Hub "), pill && pill.label);
-	check("pill has quick rows", !!pill && pill.rows.length >= 5, pill && String(pill.rows.length));
-	check("pill rows runnable", !!pill && pill.rows.every((r) => typeof r.run === "function"));
+	check("composer pill not registered", !calls.pill);
 
 	const changesCommand = calls.commands.find((c) => c.id === "changes");
 	check("changes command registered", !!changesCommand);

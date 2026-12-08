@@ -11,7 +11,7 @@ try { workflowHtml = require("./workflow-bundle.js"); } catch (_) {}
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.4.0";
+const VERSION = "0.4.1";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -126,15 +126,6 @@ const STR = {
 		"row.awakeDesc": "Hold the display awake while a turn runs.",
 		"row.title": "Titlebar cue",
 		"row.titleDesc": "Show context and speed beside the title while busy.",
-		"row.pill": "Composer pill",
-		"row.pillDesc": "A Hub capsule with quick actions above the composer.",
-		"pill.open": "Open panel",
-		"pill.bar": "Toggle bar",
-		"pill.diff": "Changes",
-		"pill.check": "Check updates",
-		"pill.settings": "Settings",
-		"pill.copy": "Copy session ID",
-		"toast.copied": "Session ID copied",
 		"u.s": "s",
 		"u.m": "m",
 		"u.h": "h",
@@ -234,15 +225,6 @@ const STR = {
 		"row.awakeDesc": "运行期间阻止显示器睡眠。",
 		"row.title": "标题栏提示",
 		"row.titleDesc": "运行时在标题旁显示上下文与速度。",
-		"row.pill": "输入框胶囊",
-		"row.pillDesc": "在输入框上方显示 Hub 快捷胶囊。",
-		"pill.open": "打开面板",
-		"pill.bar": "切换底栏",
-		"pill.diff": "变更",
-		"pill.check": "检查更新",
-		"pill.settings": "设置",
-		"pill.copy": "复制会话 ID",
-		"toast.copied": "会话 ID 已复制",
 		"u.s": "秒",
 		"u.m": "分钟",
 		"u.h": "小时",
@@ -274,7 +256,6 @@ const DEFAULTS = {
 	chime: true,
 	keepAwake: true,
 	showTitle: true,
-	showPill: true,
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -339,7 +320,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		prefs.Set(next);
 	}
 
-	// Commands and pill rows run while the host is still closing the palette or menu.
+	// Commands run while the host is still closing the palette.
 	// A modal opened in that same tick gets dismissed with it, so open one tick later.
 	function later(fn) {
 		try {
@@ -1503,31 +1484,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		return { label: bits.join(" · "), title: s.title || t("untitled") };
 	}
 
-	function pillView(props) {
-		if (!conf().showPill) return null;
-		const s = pick(props && props.sessionId);
-		if (!s) return null;
-		const c = conf();
-		const model = modelOf(s);
-		const total = usageOf(s);
-		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
-		const chg = c.showChanges ? changesOf(s) : null;
-		const tone = pct === null ? undefined : pct >= c.dangerAt ? "danger" : pct >= c.warnAt ? "warning" : undefined;
-		const rows = [
-			{ id: "open", label: t("pill.open"), run: () => later(() => { try { layout.OpenPanel("hub", { mode: "open" }); } catch (_) {} }) },
-			{ id: "bar", label: t("pill.bar"), run: () => setPref("showBar", !conf().showBar) },
-		];
-		if (chg) rows.push({ id: "diff", label: t("pill.diff") + " +" + (chg.summary.added || 0) + " −" + (chg.summary.removed || 0), run: () => openDiff(s, "") });
-		rows.push({ id: "copy", label: t("pill.copy"), run: () => {
-			try {
-				system.CopyText(s.id);
-				if (toast) toast.Show({ title: t("toast.copied"), description: s.id });
-			} catch (_) {}
-		} });
-		rows.push({ id: "settings", label: t("pill.settings"), run: () => later(() => { try { layout.OpenSettings("hub"); } catch (_) {} }) });
-		return { label: pct === null ? "Hub" : "Hub " + Math.round(pct) + "%", tone, title: s.title || t("untitled"), rows };
-	}
-
 	function renderPanel(props) {
 		const p = conf();
 		const s = pick(props ? props.sessionId : undefined);
@@ -1882,7 +1838,6 @@ module.exports = plugin.defineWindow((ctx) => {
 				switchRow("chime", t("row.chime"), t("row.chimeDesc")),
 				switchRow("keepAwake", t("row.awake"), t("row.awakeDesc")),
 				switchRow("showTitle", t("row.title"), t("row.titleDesc")),
-				switchRow("showPill", t("row.pill"), t("row.pillDesc")),
 			]),
 			ui.settingsList({ title: t("sec.colors") }, [
 				colorRow("accent", t("row.accent"), t("row.accentDesc")),
@@ -1941,7 +1896,6 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "hub.chime", title: "Chime", keywords: "hub sound chime 提示音" },
 			{ id: "hub.keepAwake", title: "Keep awake", keywords: "hub awake power sleep 唤醒" },
 			{ id: "hub.showTitle", title: "Titlebar cue", keywords: "hub titlebar 标题栏" },
-			{ id: "hub.showPill", title: "Composer pill", keywords: "hub pill composer 输入框" },
 			{ id: "hub.accent", title: "Accent", keywords: "hub color accent" },
 			{ id: "hub.warnColor", title: "Warning colour", keywords: "hub color warning" },
 			{ id: "hub.dangerColor", title: "Danger colour", keywords: "hub color danger" },
@@ -1978,17 +1932,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		console.error("[hub] titlebar unavailable", err);
 	}
 
-	let composerPill = null;
-	try {
-		composerPill = ctx.AddComposerPill({
-			id: "hub",
-			order: 10,
-			show: (props) => pillView(props),
-		});
-	} catch (err) {
-		console.error("[hub] composer pill unavailable", err);
-	}
-
 	try {
 		diffDialogRef = ctx.AddDialog({
 			id: "hub-changes",
@@ -2015,10 +1958,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		try {
 			if (footerContribution) footerContribution.Refresh();
 		} catch (_) {}
-	
+
 		try {
 			if (titleItem) titleItem.Refresh();
-			if (composerPill) composerPill.Refresh();
 		} catch (_) {}
 	}
 
