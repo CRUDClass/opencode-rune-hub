@@ -1,0 +1,345 @@
+// Mock-host harness: loads init.js with service stubs, renders every surface and asserts
+// the new A/B features. Run: node test/mock-host.js
+const fs = require("fs");
+const vm = require("vm");
+const path = require("path");
+
+const now = 1_700_000_000_000;
+let failures = 0;
+function check(name, ok, detail) {
+	if (!ok) {
+		failures++;
+		console.error("FAIL " + name + (detail ? " :: " + detail : ""));
+	} else {
+		console.log("ok   " + name);
+	}
+}
+
+function signal() {
+	const fns = new Set();
+	return {
+		Connect(fn) { fns.add(fn); return () => fns.delete(fn); },
+		Fire(...args) { for (const fn of fns) fn(...args); },
+	};
+}
+
+function builder(kind) {
+	return (props, children) => ({
+		kind,
+		props: props || {},
+		children: Array.isArray(children) ? children : children ? [children] : [],
+	});
+}
+
+const ui = new Proxy(
+	{},
+	{
+		get(_target, key) {
+			if (key === "text") return (value, props) => ({ kind: "text", value: String(value == null ? "" : value), props: props || {} });
+			if (key === "spacer") return () => ({ kind: "spacer", props: {}, children: [] });
+			return builder(String(key));
+		},
+	},
+);
+
+function collect(node, out) {
+	const list = out || [];
+	if (!node || typeof node !== "object") return list;
+	if (node.kind === "text") list.push(node.value);
+	if (node.props) {
+		if (typeof node.props.title === "string") list.push(node.props.title);
+		if (typeof node.props.description === "string") list.push(node.props.description);
+		if (typeof node.props.label === "string") list.push(node.props.label);
+	}
+	if (Array.isArray(node.children)) for (const child of node.children) collect(child, list);
+	return list;
+}
+
+function walk(node, visit) {
+	if (!node || typeof node !== "object") return;
+	visit(node);
+	if (Array.isArray(node.children)) for (const child of node.children) walk(child, visit);
+}
+
+const texts = (node) => collect(node).join(" ");
+
+// ---- fixtures ----------------------------------------------------------------
+const t0 = now - 60_000;
+const session = {
+	id: "ses_1",
+	serverId: "local",
+	title: "Mock session",
+	directory: "/tmp/project",
+	status: "busy",
+	busy: true,
+	updated: now - 1000,
+	created: now - 3_600_000,
+	messages: 3,
+	messagesVersion: 4,
+	cost: 0.12,
+	providerId: "deepseek",
+	modelId: "v4",
+	usage: { input: 10_000, output: 4_000, reasoning: 1_000 },
+};
+const child = Object.assign({}, session, { id: "ses_kid", title: "Child", parentId: "ses_1", busy: false, status: "idle" });
+
+const assistantRows = [
+	{
+		id: "msg_a1",
+		parentID: "msg_u1",
+		type: "assistant",
+		tokens: { output: 800, reasoning: 200 },
+		time: { created: t0 + 2000, firstToken: t0 + 2100, streamed: t0 + 4000, completed: t0 + 5000 },
+		content: [{ type: "tool", name: "bash" }, { type: "tool", name: "edit" }, { type: "text", text: "done" }],
+	},
+	{
+		id: "msg_a2",
+		parentID: "msg_u2",
+		type: "assistant",
+		tokens: { output: 300, reasoning: 50 },
+		time: { created: t0 + 6000, firstToken: t0 + 6100, streamed: t0 + 8000, completed: t0 + 9000 },
+		content: [{ type: "text", text: "second" }],
+	},
+];
+const userRows = [
+	{ id: "msg_u2", type: "user", text: "second request", time: { created: t0 + 5500 } },
+	{ id: "msg_u1", type: "user", text: "first request", time: { created: t0 } },
+];
+
+const diffFiles = [
+	{ path: "init.js", status: "modified", added: 40, removed: 2 },
+	{ path: "workflow/panel.jsx", status: "modified", added: 8, removed: 6 },
+];
+const diffSummary = { status: "ready", source: "git", files: 2, added: 48, removed: 8, dirty: true };
+const diffDoc = {
+	Totals: () => ({ files: 2, added: 48, removed: 8 }),
+	Files: () => diffFiles,
+	Status: () => "ready",
+	Changed: signal(),
+	Close() { this.closed = true; },
+};
+
+const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [] };
+let routed = session;
+
+const services = {
+	Sessions: {
+		Changed: signal(),
+		RoutedChanged: signal(),
+		Routed: () => routed,
+		Get: (id) => (id === "ses_kid" ? child : session),
+		List: () => [session, child],
+	},
+	Models: { Get: () => ({ modelName: "deepseek-v4", contextLimit: 100_000 }) },
+	Timeline: {
+		Changed: signal(),
+		ActiveMessageChanged: signal(),
+		Turns: () => [
+			{ role: "user", messageId: "msg_u1", timestamp: t0, text: "first request" },
+			{ role: "assistant", messageId: "msg_a1", timestamp: t0 + 2000, text: "done" },
+			{ role: "user", messageId: "msg_u2", timestamp: t0 + 5500, text: "second request" },
+			{ role: "assistant", messageId: "msg_a2", timestamp: t0 + 6000, text: "second" },
+		],
+		ActiveMessage: () => null,
+		ScrollToMessage: (...a) => calls.scrolled.push(a),
+	},
+	Layout: {
+		OpenPanel: (...a) => calls.panes.push(a),
+		PanelState: () => "open",
+		OpenSettings: (...a) => calls.panes.push(a),
+	},
+	Server: {
+		RequestAsync: async (method, url) => {
+			if (url.includes("type=assistant")) return { ok: true, json: { data: assistantRows } };
+			if (url.includes("type=user")) return { ok: true, json: { data: userRows, cursor: null } };
+			return {
+				ok: true,
+				json: {
+					data: [
+						{
+							id: "msg_a3",
+							type: "assistant",
+							content: [
+								{ type: "tool", name: "todowrite", state: { status: "completed", input: { todos: [
+									{ content: "Ship the diff strip", status: "completed" },
+									{ content: "Mirror todos", status: "in_progress" },
+									{ content: "Write harness", status: "pending" },
+								] } }, time: { ran: t0 + 100, completed: t0 + 200 } },
+								{ type: "tool", name: "bash", state: { status: "running" }, time: { ran: t0 + 300 } },
+							],
+						},
+						{ id: "msg_u1", type: "user", text: "first request", time: { created: t0 } },
+					],
+					cursor: null,
+				},
+			};
+		},
+	},
+	Images: { FromSvg: () => "img-1", Release: () => {} },
+	Embeds: { Available: () => false, Changed: signal(), Message: signal() },
+	Theme: { IsDark: () => true, Resolve: () => "#202020", Changed: signal() },
+	App: { ReducedMotion: () => false, ReducedMotionChanged: signal() },
+	System: {
+		Now: () => now,
+		CopyText: (v) => calls.copied.push(v),
+		OpenExternal: () => {},
+	},
+	I18n: {
+		Locale: () => ({ tag: "en" }),
+		Number: (value, opts) => {
+			const f = opts && opts.maxFraction != null ? opts.maxFraction : 0;
+			return Number(value).toFixed(f).replace(/\.0$/, "");
+		},
+	},
+	Store: { Value: () => ({ Get: prefs.Get, Set: prefs.Set, Changed: prefs.Changed }) },
+	Diff: {
+		Summary: () => diffSummary,
+		Files: () => diffFiles,
+		Open: () => diffDoc,
+	},
+	Dialog: {
+		Open: (id, data) => calls.dialogs.push({ id, data }),
+		Close: () => {},
+	},
+	Notifications: { Notify: (spec) => calls.notifications.push(spec) },
+	Audio: { PlayBytesAsync: (bytes, mime) => { calls.chimes.push({ bytes: bytes.length, mime }); return Promise.resolve(true); } },
+	Power: { KeepAwake: () => { calls.locks++; return { Release() { calls.released++; } }; } },
+	Toast: { Show: (spec) => calls.toasts.push(spec) },
+};
+
+const prefs = (() => {
+	let value = {};
+	const changed = signal();
+	return {
+		Changed: changed,
+		Get: () => Object.assign({}, value),
+		Set: (next) => { value = next; changed.Fire(next); },
+	};
+})();
+
+const ctx = {
+	GetService: (name) => services[name],
+	AddSlot: (spec) => { calls.slots.push(spec); return { Refresh() {}, Withdraw() {} }; },
+	AddPanel: (spec) => { calls.panes.push(spec); return { Refresh() {}, Withdraw() {} }; },
+	AddSettingsPage: (spec) => { calls.settings = spec; return { Refresh() {}, Withdraw() {} }; },
+	AddDialog: (spec) => { calls.dialog = spec; return { Refresh() {}, Withdraw() {} }; },
+	AddTitlebarItem: (spec) => { calls.title = spec; return { Refresh() {}, Withdraw() {} }; },
+	AddComposerPill: (spec) => { calls.pill = spec; return { Refresh() {}, Withdraw() {} }; },
+	AddCommand: (spec) => calls.commands.push(spec),
+	Disposing: signal(),
+};
+
+// ---- load the plugin ---------------------------------------------------------
+const pending = new Set();
+const task = {
+	spawn(fn) {
+		const p = Promise.resolve()
+			.then(fn)
+			.catch((err) => { console.error("task error", err && err.message); })
+			.finally(() => pending.delete(p));
+		pending.add(p);
+		return p;
+	},
+	wait(seconds) {
+		return seconds >= 2 ? new Promise(() => {}) : Promise.resolve();
+	},
+};
+globalThis.task = task;
+
+const src = fs.readFileSync(path.join(__dirname, "..", "init.js"), "utf8");
+let windowFactory = null;
+const pluginStub = { defineWindow: (fn) => { windowFactory = fn; return { plugin: true }; } };
+const requireStub = (name) => {
+	if (name === "@opencode/plugin") return pluginStub;
+	if (name === "@opencode/ui") return ui;
+	if (name === "./workflow-bundle.js") return null;
+	throw new Error("unexpected require: " + name);
+};
+const mod = { exports: {} };
+const wrapper = vm.runInThisContext("(function(require, module, exports, __filename, __dirname){" + src + "\n})", { filename: "init.js" });
+wrapper(requireStub, mod, mod.exports, "init.js", __dirname);
+check("defineWindow called", typeof windowFactory === "function");
+windowFactory(ctx);
+
+async function settle(rounds) {
+	for (let i = 0; i < (rounds || 3); i++) {
+		await new Promise((r) => setTimeout(r, 10));
+		await Promise.race([
+			Promise.allSettled(Array.from(pending)),
+			new Promise((r) => setTimeout(r, 40)),
+		]);
+	}
+}
+
+(async () => {
+	await settle(5);
+	const barSpec = calls.slots.find((s) => s.at === "window.bottom");
+	check("bar slot registered", !!barSpec);
+	const bar = barSpec.render(null, { sessionId: "ses_1", width: 300 });
+	check("bar renders", !!bar);
+	check("bar shows change totals", texts(bar).includes("+48") && texts(bar).includes("−8"), texts(bar));
+
+	const panelSpec = calls.panes.find((p) => p.id === "hub" && p.render);
+	check("panel registered", !!panelSpec);
+	let panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	await settle(6);
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	check("panel renders", !!panel);
+	check("panel shows workflow", texts(panel).includes("Workflow") || texts(panel).includes("任务工作流"), texts(panel));
+	check("panel shows todos", texts(panel).includes("Todos"), texts(panel));
+	check("panel lists todo text", texts(panel).includes("Ship the diff strip"));
+	check("panel shows changes", texts(panel).includes("Changes") && texts(panel).includes("init.js"));
+	check("panel shows receipts", texts(panel).includes("2 tools") && texts(panel).includes("tok"), texts(panel));
+	check("panel shows agents", texts(panel).includes("Child"));
+
+	const settings = calls.settings.render();
+	check("settings renders", !!settings);
+	check("settings shows feedback section", texts(settings).includes("Feedback"));
+	check("settings has pill switch", texts(settings).includes("Composer pill"));
+
+	const footerSpec = calls.slots.find((s) => s.at === "session.message.footer");
+	check("footer slot registered", !!footerSpec);
+	const footer = footerSpec.render(null, { messageId: "msg_a1" });
+	check("footer renders receipt", texts(footer).includes("2 tools") && texts(footer).includes("tok"), texts(footer));
+	const noFooter = footerSpec.render(null, { messageId: "missing" });
+	check("footer hides without receipt", noFooter === null);
+
+	const title = calls.title.show();
+	check("titlebar shows while busy", !!title && title.label.includes("%"), title && title.label);
+
+	const pill = calls.pill.show({ sessionId: "ses_1", directory: "/tmp/project" });
+	check("pill renders", !!pill && pill.label.startsWith("Hub "), pill && pill.label);
+	check("pill has quick rows", !!pill && pill.rows.length >= 5, pill && String(pill.rows.length));
+	check("pill rows runnable", !!pill && pill.rows.every((r) => typeof r.run === "function"));
+
+	const changesCommand = calls.commands.find((c) => c.id === "changes");
+	check("changes command registered", !!changesCommand);
+	changesCommand.run();
+	check("dialog waits for the palette to close", calls.dialogs.length === 0);
+	await settle(2);
+	check("diff dialog opened", calls.dialogs.some((d) => d.id === "hub-changes"));
+	const dialogView = calls.dialog.render({}, { data: { path: "init.js" } });
+	check("dialog renders diff view", !!dialogView && walkFind(dialogView, (n) => n.kind === "diffView"));
+	check("dialog shows the document's totals", !!dialogView && texts(dialogView).includes("2 +48 −8"));
+
+	// Turn completion: notification + chime + power release.
+	const busy = Object.assign({}, session, { busy: true, status: "busy", updated: now - 500 });
+	routed = busy;
+	services.Sessions.Changed.Fire(busy);
+	check("power lock taken", calls.locks === 1);
+	const idle = Object.assign({}, busy, { busy: false, status: "idle", updated: now });
+	routed = idle;
+	services.Sessions.Changed.Fire(idle);
+	check("notification fired", calls.notifications.length === 1 && calls.notifications[0].sound === false);
+	check("chime played", calls.chimes.length === 1 && calls.chimes[0].mime === "audio/wav");
+	check("power lock released", calls.released === 1);
+
+	console.log(failures ? "\n" + failures + " failure(s)" : "\nall checks passed");
+	process.exitCode = failures ? 1 : 0;
+})();
+
+function walkFind(node, predicate) {
+	let found = false;
+	walk(node, (n) => { if (!found && predicate(n)) found = true; });
+	return found;
+}

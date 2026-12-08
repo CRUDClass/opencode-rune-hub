@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { BaseEdge, Controls, Handle, PanOnScrollMode, Position, ReactFlow } from '@xyflow/react';
+import { BaseEdge, Handle, PanOnScrollMode, Position, ReactFlow } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import './panel.css';
 
@@ -95,8 +95,8 @@ function Workflow() {
       <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode={dark ? 'dark' : 'light'}
         nodesConnectable={false} nodesDraggable={false} elementsSelectable={false} panOnDrag
         fitView fitViewOptions={{ padding: 0.05, maxZoom: 1, nodes: nodes.slice(0, 1 + rows.filter(row => row.top === rows[0]?.top).length) }} minZoom={0.1} maxZoom={2.5}
+        proOptions={{ hideAttribution: true }}
         zoomOnDoubleClick={false} zoomOnPinch zoomOnScroll={false} zoomActivationKeyCode="Control" panOnScroll panOnScrollMode={PanOnScrollMode.Vertical}>
-        <Controls orientation="horizontal" position="bottom-right" showInteractive={false} fitViewOptions={{ padding: 0.12, maxZoom: 1 }}/>
       </ReactFlow>
     </div>
   </main>;

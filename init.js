@@ -11,7 +11,7 @@ try { workflowHtml = require("./workflow-bundle.js"); } catch (_) {}
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.3.25";
+const VERSION = "0.4.0";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -98,6 +98,43 @@ const STR = {
 		"update.later": "Later",
 		"update.badge": "new version",
 		"update.checkedAt": "checked",
+		"changes.title": "Changes",
+		"changes.none": "No file changes",
+		"changes.open": "Open diff",
+		"changes.loading": "Reading changes…",
+		"changes.dialog": "Changes",
+		"changes.failed": "This diff could not be read.",
+		"todos.title": "Todos",
+		"receipt.tools": "tools",
+		"receipt.tok": "tok",
+		"notify.done.title": "Turn finished",
+		"notify.done.body": "Open Hub for this turn's receipts.",
+		"notify.error.title": "Turn failed",
+		"notify.error.body": "The agent stopped with an error.",
+		"sec.feedback": "Feedback",
+		"row.changes": "Changes strip",
+		"row.changesDesc": "File totals in the bar and a clickable list in the panel.",
+		"row.todos": "Todo list",
+		"row.todosDesc": "Mirror the agent's latest todo list under the workflow.",
+		"row.receipts": "Turn receipts",
+		"row.receiptsDesc": "Tools, tokens and elapsed time under each reply.",
+		"row.notify": "Notifications",
+		"row.notifyDesc": "Tell me when a background turn finishes.",
+		"row.chime": "Chime",
+		"row.chimeDesc": "Play a two-note sound when a turn finishes.",
+		"row.awake": "Keep awake",
+		"row.awakeDesc": "Hold the display awake while a turn runs.",
+		"row.title": "Titlebar cue",
+		"row.titleDesc": "Show context and speed beside the title while busy.",
+		"row.pill": "Composer pill",
+		"row.pillDesc": "A Hub capsule with quick actions above the composer.",
+		"pill.open": "Open panel",
+		"pill.bar": "Toggle bar",
+		"pill.diff": "Changes",
+		"pill.check": "Check updates",
+		"pill.settings": "Settings",
+		"pill.copy": "Copy session ID",
+		"toast.copied": "Session ID copied",
 		"u.s": "s",
 		"u.m": "m",
 		"u.h": "h",
@@ -169,6 +206,43 @@ const STR = {
 		"update.later": "以后",
 		"update.badge": "有新版本",
 		"update.checkedAt": "检查于",
+		"changes.title": "变更",
+		"changes.none": "没有文件变更",
+		"changes.open": "打开差异",
+		"changes.loading": "正在读取变更…",
+		"changes.dialog": "变更",
+		"changes.failed": "无法读取该差异。",
+		"todos.title": "待办",
+		"receipt.tools": "工具",
+		"receipt.tok": "tok",
+		"notify.done.title": "本轮已完成",
+		"notify.done.body": "打开 Hub 查看这一轮的回执。",
+		"notify.error.title": "本轮失败",
+		"notify.error.body": "代理因错误停止。",
+		"sec.feedback": "反馈与氛围",
+		"row.changes": "变更条",
+		"row.changesDesc": "在底栏显示文件统计，在面板显示可点开的清单。",
+		"row.todos": "待办清单",
+		"row.todosDesc": "在工作流下方同步代理最新的待办。",
+		"row.receipts": "回执",
+		"row.receiptsDesc": "在每条回复下方显示工具、token 与耗时。",
+		"row.notify": "系统通知",
+		"row.notifyDesc": "后台完成一轮时通知我。",
+		"row.chime": "提示音",
+		"row.chimeDesc": "完成时播放两声提示音。",
+		"row.awake": "保持唤醒",
+		"row.awakeDesc": "运行期间阻止显示器睡眠。",
+		"row.title": "标题栏提示",
+		"row.titleDesc": "运行时在标题旁显示上下文与速度。",
+		"row.pill": "输入框胶囊",
+		"row.pillDesc": "在输入框上方显示 Hub 快捷胶囊。",
+		"pill.open": "打开面板",
+		"pill.bar": "切换底栏",
+		"pill.diff": "变更",
+		"pill.check": "检查更新",
+		"pill.settings": "设置",
+		"pill.copy": "复制会话 ID",
+		"toast.copied": "会话 ID 已复制",
 		"u.s": "秒",
 		"u.m": "分钟",
 		"u.h": "小时",
@@ -193,6 +267,14 @@ const DEFAULTS = {
 	dangerColor: "#F85149",
 	// The npm lookup is the plugin's only network request; a manual check still works with it off.
 	checkUpdates: true,
+	showChanges: true,
+	showTodos: true,
+	showReceipts: true,
+	notifyDone: true,
+	chime: true,
+	keepAwake: true,
+	showTitle: true,
+	showPill: true,
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -255,6 +337,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		const next = conf();
 		next[key] = value;
 		prefs.Set(next);
+	}
+
+	// Commands and pill rows run while the host is still closing the palette or menu.
+	// A modal opened in that same tick gets dismissed with it, so open one tick later.
+	function later(fn) {
+		try {
+			setTimeout(() => {
+				try { fn(); } catch (_) {}
+			}, 0);
+		} catch (_) {
+			try { fn(); } catch (_) {}
+		}
 	}
 
 	function fs(n) {
@@ -586,7 +680,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				const path = "/api/session/" + s.id + "/message?type=assistant&limit=5&order=desc";
 				const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
 				const rows = (res && res.ok && res.json && res.json.data) || [];
+				let fresh = false;
 				for (const m of rows) {
+					if (harvestAssistantRow(s, m)) fresh = true;
 					const tk = m && m.tokens;
 					const tm = m && m.time;
 					if (!tk || !tm || !tm.firstToken || !tm.streamed) continue;
@@ -600,6 +696,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			rateCache.set(s.id, { at: now(), value, fetching: false, wasBusy: s.busy });
 			try {
 				if (bar) bar.Refresh();
+				if (fresh && footerContribution) footerContribution.Refresh();
 			} catch (_) {}
 		});
 	}
@@ -608,6 +705,232 @@ module.exports = plugin.defineWindow((ctx) => {
 		kickRate(s);
 		const hit = rateCache.get(s.id);
 		return hit && typeof hit.value === "number" && hit.value > 0 ? hit.value : null;
+	}
+
+	const diff = service("Diff");
+	const dialogs = service("Dialog");
+	const notifications = service("Notifications");
+	const audio = service("Audio");
+	const power = service("Power");
+
+	// The session's change summary is read-only and cheap; everything expensive (opening a
+	// document, rendering rows) happens only when the user asks for it.
+	const changeCache = new Map();
+
+	function changesOf(s) {
+		if (!diff || !s || !s.id) return null;
+		const hit = changeCache.get(s.id);
+		if (hit && now() - hit.at < 3000) return hit.value;
+		let value = null;
+		try {
+			const summary = diff.Summary(s.id);
+			if (summary && summary.status === "ready" && summary.files > 0) {
+				const files = diff.Files(s.id) || [];
+				value = { summary, files: files.slice(0, 40) };
+			}
+		} catch (_) {}
+		changeCache.set(s.id, { at: now(), value });
+		return value;
+	}
+
+	function fileLetter(status) {
+		return { added: "A", modified: "M", deleted: "D", renamed: "R" }[status] || "M";
+	}
+
+	function fileColor(status) {
+		return { added: "#3FB950", deleted: "#F85149", renamed: "#58A6FF" }[status] || "#D29922";
+	}
+
+	function elapsedText(ms) {
+		if (!ms) return "";
+		if (ms < 1000) return ms + " ms";
+		if (ms < 60000) return (ms / 1000).toFixed(1) + " s";
+		return duration(ms);
+	}
+
+	// Receipts are per assistant message; a round's figures are the sum of its replies.
+	const receipts = new Map();
+	const roundKids = new Map();
+
+	function harvestAssistantRow(s, m) {
+		if (!m || !m.id) return false;
+		const tk = m.tokens || {};
+		const tm = m.time || {};
+		let tools = 0;
+		if (Array.isArray(m.content)) for (const part of m.content) if (part && part.type === "tool") tools++;
+		const start = tm.created || 0;
+		const end = tm.completed || tm.streamed || 0;
+		const next = {
+			tools,
+			tok: (tk.output || 0) + (tk.reasoning || 0),
+			start,
+			end,
+			ms: start && end && end > start ? end - start : 0,
+		};
+		const prior = receipts.get(m.id);
+		const fresh = !prior || prior.ms !== next.ms || prior.tok !== next.tok || prior.tools !== next.tools;
+		receipts.set(m.id, next);
+		const parent = m.parentID || m.parentId;
+		if (parent) {
+			let kids = roundKids.get(parent);
+			if (!kids) {
+				kids = new Set();
+				roundKids.set(parent, kids);
+			}
+			kids.add(m.id);
+		}
+		if (receipts.size > 600) {
+			let extra = receipts.size - 600;
+			for (const key of receipts.keys()) {
+				if (extra-- <= 0) break;
+				receipts.delete(key);
+			}
+		}
+		if (roundKids.size > 120) {
+			let extra = roundKids.size - 120;
+			for (const key of roundKids.keys()) {
+				if (extra-- <= 0) break;
+				roundKids.delete(key);
+			}
+		}
+		return fresh;
+	}
+
+	function statsFor(roundId) {
+		const kids = roundKids.get(roundId);
+		if (!kids || !kids.size) return null;
+		let tools = 0;
+		let tok = 0;
+		let start = 0;
+		let end = 0;
+		for (const id of kids) {
+			const r = receipts.get(id);
+			if (!r) continue;
+			tools += r.tools;
+			tok += r.tok;
+			if (r.start) start = start ? Math.min(start, r.start) : r.start;
+			if (r.end) end = Math.max(end, r.end);
+		}
+		if (!tools && !tok && !start) return null;
+		return { tools, tok, ms: start && end && end > start ? end - start : 0 };
+	}
+
+	function renderReceipt(props) {
+		if (!conf().showReceipts || !props) return null;
+		const r = receipts.get(props.messageId);
+		if (!r) return null;
+		const bits = [];
+		if (r.tools) bits.push(r.tools + " " + t("receipt.tools"));
+		if (r.tok) bits.push(compact(r.tok) + " " + t("receipt.tok"));
+		if (r.ms) bits.push(elapsedText(r.ms));
+		if (!bits.length) return null;
+		return ui.row({ key: "hub-receipt-" + props.messageId, w: "full", gap: 6, align: "center", py: 1 }, [
+			txt("↳", { size: 9, color: "text-faint", noWrap: true }),
+			txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, noWrap: true }),
+		]);
+	}
+
+	// Two notes, rendered once into a small PCM WAV and replayed from memory. Notifications
+	// stay silent themselves so the sound never doubles.
+	let chimeBytes = null;
+	let lastChime = 0;
+
+	function wavFor(failed) {
+		const rate = 22050;
+		const notes = failed ? [[392, 0.16], [262, 0.26]] : [[659, 0.12], [880, 0.2]];
+		let frames = 0;
+		for (const note of notes) frames += Math.floor(rate * note[1]);
+		const data = new Uint8Array(44 + frames * 2);
+		const dv = new DataView(data.buffer);
+		const put = (offset, value) => { for (let i = 0; i < value.length; i++) data[offset + i] = value.charCodeAt(i); };
+		put(0, "RIFF");
+		dv.setUint32(4, 36 + frames * 2, true);
+		put(8, "WAVE");
+		put(12, "fmt ");
+		dv.setUint32(16, 16, true);
+		dv.setUint16(20, 1, true);
+		dv.setUint16(22, 1, true);
+		dv.setUint32(24, rate, true);
+		dv.setUint32(28, rate * 2, true);
+		dv.setUint16(32, 2, true);
+		dv.setUint16(34, 16, true);
+		put(36, "data");
+		dv.setUint32(40, frames * 2, true);
+		let offset = 44;
+		for (const note of notes) {
+			const freq = note[0];
+			const count = Math.floor(rate * note[1]);
+			for (let i = 0; i < count; i++) {
+				const attack = Math.min(1, i / (rate * 0.008));
+				const decay = Math.pow(1 - i / count, 1.7);
+				const value = Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * attack * decay * 0.5 * 32767);
+				dv.setInt16(offset, value, true);
+				offset += 2;
+			}
+		}
+		return data;
+	}
+
+	function playChime(failed) {
+		if (!audio) return;
+		if (now() - lastChime < 1200) return;
+		lastChime = now();
+		try {
+			if (!chimeBytes) chimeBytes = wavFor(false);
+			const bytes = failed ? wavFor(true) : chimeBytes;
+			const played = audio.PlayBytesAsync(bytes, "audio/wav", { volume: 0.45 });
+			if (played && played.catch) played.catch(() => {});
+		} catch (_) {}
+	}
+
+	const turnState = new Map();
+
+	function busyOf(session) {
+		const status = session.status || (session.busy ? "busy" : "idle");
+		return status === "busy" || status === "waiting-permission" || status === "waiting-question";
+	}
+
+	function finishTurn(session) {
+		if (stopped || session.parentId) return;
+		const failed = session.status === "error";
+		if (conf().notifyDone && notifications) {
+			try {
+				notifications.Notify({
+					id: "hub-" + session.id + "-" + (session.updated || 0),
+					title: t(failed ? "notify.error.title" : "notify.done.title"),
+					body: (session.title || t("untitled")) + " — " + t(failed ? "notify.error.body" : "notify.done.body"),
+					sessionId: session.id,
+					server: session.serverId,
+					variant: failed ? "error" : "default",
+					sound: false,
+				});
+			} catch (_) {}
+		}
+		if (conf().chime) playChime(failed);
+	}
+
+	function watchSession(session) {
+		if (!session || !session.id) return;
+		const prior = turnState.get(session.id);
+		const busy = busyOf(session);
+		const updated = session.updated || 0;
+		if (prior && prior.busy && !busy) finishTurn(session);
+		turnState.set(session.id, { busy, updated, status: session.status });
+	}
+
+	let powerLock = null;
+
+	function syncPower(session) {
+		if (!power) return;
+		const want = conf().keepAwake && session && busyOf(session);
+		if (want && !powerLock) {
+			try { powerLock = power.KeepAwake("OpenCode turn"); } catch (_) { powerLock = null; }
+			return;
+		}
+		if (!want && powerLock) {
+			try { powerLock.Release(); } catch (_) {}
+			powerLock = null;
+		}
 	}
 
 	function renderEmpty() {
@@ -672,6 +995,15 @@ module.exports = plugin.defineWindow((ctx) => {
 		parts.push(txt(money(s.cost || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }));
 		parts.push(sep());
 		parts.push(txt(t("messages") + " " + String(s.messages || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }));
+		const chg = conf().showChanges ? changesOf(s) : null;
+		if (chg) {
+			parts.push(sep());
+			parts.push(ui.row({ key: "hub-bar-changes", gap: 5, align: "center", px: 2, radius: 3, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
+				txt(String(chg.summary.files || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }),
+				txt("+" + (chg.summary.added || 0), { size: 10, mono: true, tabular: true, color: "#3FB950", noWrap: true }),
+				txt("−" + (chg.summary.removed || 0), { size: 10, mono: true, tabular: true, color: "#F85149", noWrap: true }),
+			]));
+		}
 		parts.push(ui.spacer());
 		parts.push(
 			txt(duration(now() - (s.created || s.updated || now())), {
@@ -732,6 +1064,12 @@ module.exports = plugin.defineWindow((ctx) => {
 					cursor = res.json.cursor;
 					if (!cursor || !rows.length) break;
 				}
+				try {
+					const apath = "/api/session/" + encodeURIComponent(s.id) + "/message?type=assistant&limit=30&order=desc";
+					const ares = await server.RequestAsync("GET", apath, undefined, s.serverId ? { server: s.serverId } : undefined);
+					const arows = (ares && ares.ok && ares.json && ares.json.data) || [];
+					for (const m of arows) harvestAssistantRow(s, m);
+				} catch (_) {}
 				if (out.length) {
 					entry.rounds = out;
 					entry.at = Date.now();
@@ -784,6 +1122,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const calls = [];
 		let cursor;
 		let prompt = null;
+		let todos = null;
 		// shortcut: at most three recent pages per refresh; add historical paging if needed.
 		for (let page = 0; page < 3; page++) {
 			let path = "/api/session/" + encodeURIComponent(s.id) + "/message?limit=20&order=desc";
@@ -801,13 +1140,25 @@ module.exports = plugin.defineWindow((ctx) => {
 					const name = part.name.toLowerCase().replace(/[-.]/g, "_");
 					const kind = workflowKinds.find((item) => item.tools.test(name));
 					if (name.trim()) calls.push({ id: part.id, name: part.name, status: part.state?.status, time: part.time, icon: kind?.icon || mcpIcon });
+					if (!todos && /todo/i.test(name)) {
+						const list = part.state?.input?.todos || part.state?.metadata?.todos || part.metadata?.todos;
+						if (Array.isArray(list)) {
+							todos = list
+								.map((item) => ({
+									content: String((item && (item.content || item.title)) || "").trim(),
+									status: String((item && item.status) || "pending"),
+								}))
+								.filter((item) => item.content)
+								.slice(0, 12);
+						}
+					}
 				}
 			}
 			cursor = res.json.cursor;
 			if (prompt || !cursor || !res.json.data.length) break;
 		}
 		calls.sort((a, b) => (a.time?.created ?? a.time?.ran ?? 0) - (b.time?.created ?? b.time?.ran ?? 0));
-		return { prompt, calls: calls.slice(-12) };
+		return { prompt, calls: calls.slice(-12), todos: todos && todos.length ? todos : null };
 	}
 
 	function workflowFor(s) {
@@ -873,26 +1224,30 @@ module.exports = plugin.defineWindow((ctx) => {
 			return `<path d="${path}" fill="none" stroke="${row.color}" stroke-opacity="${row.active ? 0.9 : 0.52}"${returned ? ' stroke-dasharray="3 5"' : ''}/>`;
 		}).join('');
 		const icons = rows.map((row) => {
-			const bounds = `x="${row.left}" y="${row.top}" width="${workflowNodeWidth}" height="56" rx="7"`;
-			return `<rect ${bounds} fill="${background}"/><rect ${bounds} fill="${row.color}" fill-opacity=".07" stroke="${row.color}" stroke-opacity=".32"/><path d="${row.icon}" transform="translate(${row.left + (workflowNodeWidth - 18) / 2} ${row.top + 5}) scale(.75)" fill="none" stroke="${row.color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+			const w = row.w || workflowNodeWidth;
+			const bounds = `x="${row.left}" y="${row.top}" width="${w}" height="56" rx="7"`;
+			return `<rect ${bounds} fill="${background}"/><rect ${bounds} fill="${row.color}" fill-opacity=".07" stroke="${row.color}" stroke-opacity=".32"/><path d="${row.icon}" transform="translate(${row.left + (w - 18) / 2} ${row.top + 5}) scale(.75)" fill="none" stroke="${row.color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
 		}).join('');
 		return branches + icons + `<g transform="translate(${center - 8} 6) scale(.0666667)" fill="#6688BD"><path d="${workflowRootIcon.inner}" opacity=".42"/><path d="${workflowRootIcon.code}"/></g>`;
 	}
 
 	function workflowGraph(rows, zh, scope, revision, availableWidth) {
-		const columns = Math.min(3, rows.length, Math.max(1, Math.floor((availableWidth - 16) / 120)));
-		const width = columns * 120 + 16;
+		// A lone call gets a wider card: the old 104px node left most of the canvas empty.
+		const nodeWidth = rows.length === 1 ? 150 : workflowNodeWidth;
+		const gap = rows.length === 1 ? 166 : 120;
+		const columns = Math.min(3, rows.length, Math.max(1, Math.floor((availableWidth - 16) / gap)));
+		const width = columns * gap + 16;
 		const center = width / 2;
 		const height = Math.max(workflowHeight, 88 + Math.ceil(rows.length / columns) * 70);
 		const entries = rows.map((row, index) => {
 			const level = Math.floor(index / columns);
-			const left = 16 + (index % columns) * 120;
+			const left = 16 + (index % columns) * gap;
 			const top = 96 + level * 70;
-			const x = left + workflowNodeWidth / 2;
+			const x = left + nodeWidth / 2;
 			const bend = (56 + top) / 2;
 			const path = `M${center} 56 C${center} ${bend} ${x} ${bend} ${x} ${top}`;
 			const reverse = `M${x} ${top} C${x} ${bend} ${center} ${bend} ${center} 56`;
-			return { ...row, left, top, path, reverse };
+			return { ...row, left, top, path, reverse, w: nodeWidth };
 		});
 		const rootLabel = "OpenCode";
 		const dark = !!theme?.IsDark?.();
@@ -904,7 +1259,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			type: "hub-workflow", scope, revision, label: rootLabel, rootIcon: workflowRootIcon,
 			description: zh ? "工具调用分支" : "Tool call branches",
 			reduced: !!app?.ReducedMotion?.(), dark, background,
-			rows: entries, layout: { nodeWidth: workflowNodeWidth, width },
+			rows: entries, layout: { nodeWidth, width },
 		};
 		if (workflowHtml && embeds?.Available()) {
 			const state = workflowEmbed.id && embeds.State(workflowEmbed.id);
@@ -976,7 +1331,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					ui.row({ w: width, justify: "center", pin: { left: 0, top: 29 } }, [
 						txt(rootLabel, { color: "text-muted", size: 9 }),
 					]),
-					...entries.map((row) => ui.col({ w: workflowNodeWidth, pin: { left: row.left, top: row.top + 24 }, px: 4, align: "center", gap: 2 }, [
+					...entries.map((row) => ui.col({ w: row.w || workflowNodeWidth, pin: { left: row.left, top: row.top + 24 }, px: 4, align: "center", gap: 2 }, [
 						txt(row.name, { size: 10, truncate: true, w: "full", textAlign: "center" }),
 						txt(row.detail, { size: 9, color: row.color, noWrap: true }),
 					])),
@@ -1016,6 +1371,161 @@ module.exports = plugin.defineWindow((ctx) => {
 			title,
 			workflowGraph(rows, zh, JSON.stringify([s.serverId, s.id, prompt?.id]), entry.revision, width),
 		]);
+	}
+
+	let footerContribution = null;
+	let diffDoc = null;
+	let diffDialogRef = null;
+
+	function renderTodos(s) {
+		const entry = workflowFor(s);
+		const todos = entry.value?.todos;
+		if (!todos || !todos.length) return null;
+		const done = todos.filter((item) => item.status === "completed").length;
+		const rows = todos.slice(0, 8).map((item, index) =>
+			ui.row({ key: "hub-todo-" + index, w: "full", gap: 6, align: "center" }, [
+				ui.box({ w: 7, h: 7, radius: 2, shrink: false, fill: item.status === "completed" ? "#3FB950" : item.status === "in_progress" ? "#D29922" : "surface-3" }),
+				txt(item.content, { size: 10, color: item.status === "completed" ? "text-faint" : "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
+			]),
+		);
+		return ui.col({ w: "full", gap: 5 }, [
+			ui.row({ w: "full", gap: 8, align: "center" }, [
+				txt(t("todos.title"), { size: 10, color: "text-weak" }),
+				ui.spacer(),
+				txt(done + "/" + todos.length, { size: 9, mono: true, tabular: true, color: "text-faint" }),
+			]),
+			...rows,
+			todos.length > 8 ? txt(moreText(todos.length - 8), { size: 9, color: "#8B949E" }) : null,
+		]);
+	}
+
+	function renderChanges(s) {
+		const chg = changesOf(s);
+		if (!chg) return null;
+		const rows = chg.files.slice(0, 6).map((file) =>
+			ui.row({ key: "hub-change-" + file.path, w: "full", gap: 6, align: "center", px: 5, py: 3, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, file.path) }, [
+				txt(fileLetter(file.status), { size: 9, mono: true, weight: "medium", color: fileColor(file.status), w: 10, noWrap: true }),
+				txt(file.path, { size: 10, mono: true, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
+				txt("+" + (file.added || 0), { size: 9, mono: true, tabular: true, color: "#3FB950", noWrap: true }),
+				txt("−" + (file.removed || 0), { size: 9, mono: true, tabular: true, color: "#F85149", noWrap: true }),
+			]),
+		);
+		return ui.col({ w: "full", gap: 3 }, [
+			ui.row({ key: "hub-changes-head", w: "full", gap: 8, align: "center", py: 1, hover: "surface-2", onPress: () => openDiff(s, "") }, [
+				txt(t("changes.title"), { size: 10, color: "text-weak" }),
+				txt("+" + (chg.summary.added || 0) + " −" + (chg.summary.removed || 0), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }),
+				ui.spacer(),
+				txt("↗", { size: 9, color: "text-faint", noWrap: true }),
+			]),
+			...rows,
+			chg.files.length > 6 ? txt(moreText(chg.files.length - 6), { size: 9, color: "#8B949E" }) : null,
+		]);
+	}
+
+	// Opening a diff is explicit: the summary is free, the document renders rows only while the
+	// dialog stays open. The source follows whatever the session's change view already uses.
+	function openDiff(s, path) {
+		if (!dialogs || !diff || !s || !s.id) return;
+		let doc = null;
+		try {
+			let source = "git";
+			try {
+				const summary = diff.Summary(s.id);
+				if (summary && summary.source) source = summary.source;
+			} catch (_) {}
+			if (source === "custom") source = "git";
+			doc = diff.Open({ sessionId: s.id, source });
+		} catch (_) {}
+		if (doc && doc !== diffDoc) {
+			const priorDoc = diffDoc;
+			diffDoc = doc;
+			try { if (priorDoc) priorDoc.Close(); } catch (_) {}
+			try {
+				doc.Changed.Connect(() => {
+					try { if (diffDialogRef) diffDialogRef.Refresh(); } catch (_) {}
+					try { panel.Refresh(); } catch (_) {}
+				});
+			} catch (_) {}
+		}
+		later(() => {
+			try {
+				dialogs.Open("hub-changes", { path: path || "" });
+				diffDialogRef?.Refresh?.();
+			} catch (_) {}
+		});
+	}
+
+	function renderDiffDialog(view, props) {
+		const doc = diffDoc;
+		const data = (props && props.data) || {};
+		if (!doc) {
+			return ui.col({ w: "full", h: "full", pad: 16, align: "center", justify: "center", gap: 6 }, [
+				txt(t("changes.failed"), { size: 11, color: "text-faint" }),
+			]);
+		}
+		let totals = {};
+		let status = "ready";
+		try { totals = doc.Totals() || {}; } catch (_) {}
+		try { status = doc.Status(); } catch (_) {}
+		const failed = status === "error" || status === "offline" || status === "no-vcs";
+		const loading = status === "loading";
+		const empty = !failed && !loading && (totals.files || 0) === 0;
+		const body = loading
+			? txt(t("changes.loading"), { size: 11, color: "text-faint" })
+			: empty || failed
+				? txt(t(failed ? "changes.failed" : "changes.none"), { size: 11, color: "text-faint" })
+				: ui.diffView({ key: "hub-diff-view", diff: doc, mode: "unified", file: data.path || undefined, w: "full", h: "full", grow: 1, minH: 320 });
+		return ui.col({ w: "full", h: "full", pad: 14, gap: 8 }, [
+			ui.row({ w: "full", gap: 8, align: "center" }, [
+				txt(t("changes.title"), { size: 12, weight: "medium", color: "text-chrome" }),
+				txt((totals.files || 0) + " +" + (totals.added || 0) + " −" + (totals.removed || 0), { size: 10, mono: true, tabular: true, color: "text-faint" }),
+				ui.spacer(),
+				status === "no-vcs" ? txt(t("changes.failed"), { size: 9, color: "#F85149" }) : null,
+			]),
+			empty || failed || loading
+				? ui.col({ w: "full", grow: 1, align: "center", justify: "center" }, [body])
+				: body,
+		]);
+	}
+
+	function titleView() {
+		if (!conf().showTitle) return null;
+		const s = pick();
+		if (!s || !s.busy) return null;
+		const model = modelOf(s);
+		const total = usageOf(s);
+		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
+		const rate = rateOf(s);
+		const bits = [];
+		if (pct !== null) bits.push(Math.round(pct) + "%");
+		if (rate !== null) bits.push(i18n.Number(rate, { maxFraction: 0 }) + " tok/s");
+		if (!bits.length) return null;
+		return { label: bits.join(" · "), title: s.title || t("untitled") };
+	}
+
+	function pillView(props) {
+		if (!conf().showPill) return null;
+		const s = pick(props && props.sessionId);
+		if (!s) return null;
+		const c = conf();
+		const model = modelOf(s);
+		const total = usageOf(s);
+		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
+		const chg = c.showChanges ? changesOf(s) : null;
+		const tone = pct === null ? undefined : pct >= c.dangerAt ? "danger" : pct >= c.warnAt ? "warning" : undefined;
+		const rows = [
+			{ id: "open", label: t("pill.open"), run: () => later(() => { try { layout.OpenPanel("hub", { mode: "open" }); } catch (_) {} }) },
+			{ id: "bar", label: t("pill.bar"), run: () => setPref("showBar", !conf().showBar) },
+		];
+		if (chg) rows.push({ id: "diff", label: t("pill.diff") + " +" + (chg.summary.added || 0) + " −" + (chg.summary.removed || 0), run: () => openDiff(s, "") });
+		rows.push({ id: "copy", label: t("pill.copy"), run: () => {
+			try {
+				system.CopyText(s.id);
+				if (toast) toast.Show({ title: t("toast.copied"), description: s.id });
+			} catch (_) {}
+		} });
+		rows.push({ id: "settings", label: t("pill.settings"), run: () => later(() => { try { layout.OpenSettings("hub"); } catch (_) {} }) });
+		return { label: pct === null ? "Hub" : "Hub " + Math.round(pct) + "%", tone, title: s.title || t("untitled"), rows };
 	}
 
 	function renderPanel(props) {
@@ -1096,6 +1606,16 @@ module.exports = plugin.defineWindow((ctx) => {
 
 		children.push(rule(), renderWorkflow(s, width - (width < 280 ? 20 : 28)));
 
+		if (p.showTodos) {
+			const todos = renderTodos(s);
+			if (todos) children.push(rule(), todos);
+		}
+
+		if (p.showChanges) {
+			const changes = renderChanges(s);
+			if (changes) children.push(rule(), changes);
+		}
+
 		if (p.showTurns) {
 			const rounds = roundsFor(s);
 			if (rounds.length) {
@@ -1151,6 +1671,21 @@ module.exports = plugin.defineWindow((ctx) => {
 								}),
 							]),
 						);
+					}
+					if (p.showReceipts) {
+						const stats = statsFor(round.id);
+						if (stats) {
+							const bits = [];
+							if (stats.tools) bits.push(stats.tools + " " + t("receipt.tools"));
+							if (stats.tok) bits.push(compact(stats.tok) + " " + t("receipt.tok"));
+							if (stats.ms) bits.push(elapsedText(stats.ms));
+							lines.push(
+								ui.row({ w: "full", gap: 6, align: "center" }, [
+									txt("↳", { size: 9, color: "text-faint", noWrap: true, w: 20 }),
+									txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, grow: 1, shrink: true, minW: 0 }),
+								]),
+							);
+						}
 					}
 					roundRows.push(
 						ui.col(
@@ -1338,6 +1873,16 @@ module.exports = plugin.defineWindow((ctx) => {
 			ui.settingsList({ title: t("sec.content") }, [
 				switchRow("showAgents", t("row.agents"), t("row.agentsDesc")),
 				switchRow("showTurns", t("row.recent"), t("row.recentDesc")),
+				switchRow("showChanges", t("row.changes"), t("row.changesDesc")),
+				switchRow("showTodos", t("row.todos"), t("row.todosDesc")),
+				switchRow("showReceipts", t("row.receipts"), t("row.receiptsDesc")),
+			]),
+			ui.settingsList({ title: t("sec.feedback") }, [
+				switchRow("notifyDone", t("row.notify"), t("row.notifyDesc")),
+				switchRow("chime", t("row.chime"), t("row.chimeDesc")),
+				switchRow("keepAwake", t("row.awake"), t("row.awakeDesc")),
+				switchRow("showTitle", t("row.title"), t("row.titleDesc")),
+				switchRow("showPill", t("row.pill"), t("row.pillDesc")),
 			]),
 			ui.settingsList({ title: t("sec.colors") }, [
 				colorRow("accent", t("row.accent"), t("row.accentDesc")),
@@ -1379,7 +1924,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	settingsPage = ctx.AddSettingsPage({
 		id: "hub",
 		title: "Hub",
-		description: "The bottom bar and the session panel.",
+		description: "The bar, the session panel, changes, receipts and feedback.",
 		icon: "hub",
 		entries: [
 			{ id: "hub.lang", title: "Language", keywords: "hub language 语言" },
@@ -1389,6 +1934,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "hub.showPanel", title: "Auto-open panel", keywords: "hub panel open" },
 			{ id: "hub.showAgents", title: "Agents", keywords: "hub agents" },
 			{ id: "hub.showTurns", title: "Turns directory", keywords: "hub turns recent jump" },
+			{ id: "hub.showChanges", title: "Changes strip", keywords: "hub changes diff files 变更" },
+			{ id: "hub.showTodos", title: "Todo list", keywords: "hub todos 待办" },
+			{ id: "hub.showReceipts", title: "Turn receipts", keywords: "hub receipts tools tokens 回执" },
+			{ id: "hub.notifyDone", title: "Notifications", keywords: "hub notify notification 通知" },
+			{ id: "hub.chime", title: "Chime", keywords: "hub sound chime 提示音" },
+			{ id: "hub.keepAwake", title: "Keep awake", keywords: "hub awake power sleep 唤醒" },
+			{ id: "hub.showTitle", title: "Titlebar cue", keywords: "hub titlebar 标题栏" },
+			{ id: "hub.showPill", title: "Composer pill", keywords: "hub pill composer 输入框" },
 			{ id: "hub.accent", title: "Accent", keywords: "hub color accent" },
 			{ id: "hub.warnColor", title: "Warning colour", keywords: "hub color warning" },
 			{ id: "hub.dangerColor", title: "Danger colour", keywords: "hub color danger" },
@@ -1401,6 +1954,56 @@ module.exports = plugin.defineWindow((ctx) => {
 	});
 
 
+	try {
+		footerContribution = ctx.AddSlot({
+			id: "hub-receipt",
+			at: "session.message.footer",
+			order: 20,
+			render: (view, props) => renderReceipt(props),
+		});
+	} catch (err) {
+		console.error("[hub] session.message.footer unavailable", err);
+	}
+
+	let titleItem = null;
+	try {
+		titleItem = ctx.AddTitlebarItem({
+			id: "hub",
+			show: () => titleView(),
+			run: () => {
+				try { layout.OpenPanel("hub", { mode: "open" }); } catch (_) {}
+			},
+		});
+	} catch (err) {
+		console.error("[hub] titlebar unavailable", err);
+	}
+
+	let composerPill = null;
+	try {
+		composerPill = ctx.AddComposerPill({
+			id: "hub",
+			order: 10,
+			show: (props) => pillView(props),
+		});
+	} catch (err) {
+		console.error("[hub] composer pill unavailable", err);
+	}
+
+	try {
+		diffDialogRef = ctx.AddDialog({
+			id: "hub-changes",
+			title: t("changes.dialog"),
+			size: "x-large",
+			onDismiss: () => {
+				try { if (diffDoc) diffDoc.Close(); } catch (_) {}
+				diffDoc = null;
+			},
+			render: (view, props) => renderDiffDialog(view, props),
+		});
+	} catch (err) {
+		console.error("[hub] changes dialog unavailable", err);
+	}
+
 	function refresh() {
 		if (stopped) return;
 		try {
@@ -1409,10 +2012,24 @@ module.exports = plugin.defineWindow((ctx) => {
 		try {
 			panel.Refresh();
 		} catch (_) {}
+		try {
+			if (footerContribution) footerContribution.Refresh();
+		} catch (_) {}
+	
+		try {
+			if (titleItem) titleItem.Refresh();
+			if (composerPill) composerPill.Refresh();
+		} catch (_) {}
 	}
 
 	try {
-		sessions.Changed.Connect(refresh);
+		sessions.Changed.Connect((session) => {
+			watchSession(session);
+			try {
+				if (session && session.id && session.id === sessions.Routed()?.id) syncPower(session);
+			} catch (_) {}
+			refresh();
+		});
 	} catch (_) {}
 	try {
 		sessions.RoutedChanged.Connect(refresh);
@@ -1429,6 +2046,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	} catch (_) {}
 
 	prefs.Changed.Connect(() => {
+		try { syncPower(sessions.Routed()); } catch (_) {}
 		refresh();
 		try {
 			if (settingsPage) settingsPage.Refresh();
@@ -1462,7 +2080,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		let ticks = 0;
 		while (!stopped) {
 			await task.wait(5);
-			if (!stopped && sessions.Routed()?.busy) panel.Refresh();
+			try {
+				const routed = sessions.Routed();
+				if (routed) {
+					watchSession(routed);
+					syncPower(routed);
+				}
+				if (!stopped && routed?.busy) panel.Refresh();
+			} catch (_) {}
 			if (stopped) break;
 			if (++ticks % 6 === 0) refresh();
 		}
@@ -1474,7 +2099,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		description: "Open this session's Hub panel",
 		group: "Hub",
 		section: "general",
-		run: () => layout.OpenPanel("hub", { mode: "open" }),
+		run: () => later(() => { try { layout.OpenPanel("hub", { mode: "open" }); } catch (_) {} }),
 	});
 
 	ctx.AddCommand({
@@ -1487,12 +2112,24 @@ module.exports = plugin.defineWindow((ctx) => {
 	});
 
 	ctx.AddCommand({
+		id: "changes",
+		title: "Hub: Changes",
+		description: "Open this session's file changes",
+		group: "Hub",
+		section: "general",
+		run: () => {
+			const s = pick();
+			if (s) openDiff(s, "");
+		},
+	});
+
+	ctx.AddCommand({
 		id: "settings",
 		title: "Hub: Settings",
 		description: "Open the Hub settings page",
 		group: "Hub",
 		section: "general",
-		run: () => layout.OpenSettings("hub"),
+		run: () => later(() => { try { layout.OpenSettings("hub"); } catch (_) {} }),
 	});
 
 	// One lookup of the published version per window, and silence when the host has no Http.
@@ -1514,6 +2151,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	ctx.Disposing.Connect(() => {
 		stopped = true;
+		try { if (powerLock) powerLock.Release(); } catch (_) {}
+		powerLock = null;
+		try { if (diffDoc) diffDoc.Close(); } catch (_) {}
+		diffDoc = null;
 		if (workflowEmbed.id) embeds.Close(workflowEmbed.id);
 		if (workflowImage.id) images.Release(workflowImage.id);
 	});
