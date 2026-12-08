@@ -17,7 +17,7 @@ One window plugin, two surfaces, one snapshot — the bar and the panel always s
 - **Bilingual UI** — 中文 / English, follows the app language by default.
 - **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode and text size.
 - **Live** — refreshes on session and route changes, plus a 30 s ticker for duration; no polling of the model.
-- **Read-only** — no external network or file access; the request list comes from Rune's local session API. Settings are stored by the host's plugin store.
+- **No telemetry** — the only network request is one optional registry lookup for the version check. Every status number comes from Rune's local session API, settings live in the host's plugin store.
 
 ## Requirements
 
@@ -42,6 +42,10 @@ git clone https://github.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode-
 
 `install.sh` copies `init.js`, `plugin.toml`, `workflow-bundle.js`, `WORKFLOW-LICENSES.txt` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or `workflow/`. Pass the platform path as the first argument on Linux or macOS; on Windows copy those five entries by hand.
 
+No clone? Install the published package instead — `npm pack opencode-rune-hub`, `tar -xzf opencode-rune-hub-<version>.tgz`, then `./package/install.sh`. Pass a target as the first argument to install somewhere else.
+
+From a clone you can also install straight from the registry: `~/Develop/opencode-rune-hub/install.sh --npm`, which packs `opencode-rune-hub` from npm and unpacks it into the plugins directory.
+
 Then reload: **Settings › Extensions › Plugins › Reload**, or restart Rune.
 
 Folder plugins are trusted by content hash; edit `init.js` and reload to pick up changes.
@@ -56,12 +60,23 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 - Agents, turns directory
 - Accent, warning and danger colours
 - Warning / danger thresholds (context %)
+- Check for updates (and the version row that runs it)
 
 ## Commands
 
 - `Hub: Open panel`
 - `Hub: Toggle bar`
 - `Hub: Settings`
+
+## Updates
+
+The plugin ships its own version number (a folder plugin cannot read its own `plugin.toml`), so it can tell you when npm has a newer release.
+
+- On startup it asks the npm registry for the latest published version, once, and draws a **new version** badge above the panel footer when there is one. Turn the lookup off in **Settings › Hub › Check for updates**.
+- **Settings › Hub › Version** shows the running version, the last check, and a **Check** button that re-runs it and reports the result in a toast — even when the startup lookup is off.
+- **Open npm** (badge or button) opens the package page in your browser. Upgrading is then re-running `install.sh`.
+
+Each upgrade rewrites files, and Rune trusts folder plugins by content hash: after reloading, the plugin asks to be enabled again.
 
 ## Notes
 
@@ -71,6 +86,20 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 - **Turns** lists every request of the routed session, paged from the local session API (50 per page). Clicking one jumps to that request; the active highlight covers recent requests in the loaded window, older ones only while their prompt is active.
 - Git status, rate limits, tool names and todos are not shown because the Rune plugin API does not expose them.
 - Tested on macOS with the Rune desktop app (contract 1.15). Windows and Linux should work but are untested.
+
+## Releasing
+
+`plugin.toml` is the single source of truth for the version; the script copies it into `package.json` and into the `VERSION` constant the plugin reads at runtime.
+
+```sh
+# 1. bump "version" in plugin.toml
+npm run version:sync   # writes package.json + init.js
+npm run version:check  # exits 1 if the three disagree
+# 2. publish (prepack rebuilds workflow-bundle.js and re-checks versions)
+npm publish --registry https://registry.npmjs.org --access public
+```
+
+`prepack` needs Bun because it rebuilds the workflow canvas; the tarball therefore always ships a bundle built from the same sources that were published.
 
 ## Acknowledgements
 

@@ -8,6 +8,14 @@ const ui = require("@opencode/ui");
 let workflowHtml;
 try { workflowHtml = require("./workflow-bundle.js"); } catch (_) {}
 
+// The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
+// plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
+// package.json in step.
+const VERSION = "0.3.24";
+const PKG_NAME = "opencode-rune-hub";
+const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
+const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
+
 const STATUS = {
 	idle: { key: "idle", color: "#8B949E" },
 	busy: { key: "busy", color: "#3FB950" },
@@ -76,6 +84,20 @@ const STR = {
 		"row.warn": "Warn at",
 		"row.danger": "Danger at",
 		"row.thresholdDesc": "Tint the context figure from this point.",
+		"sec.about": "About",
+		"row.version": "Version",
+		"row.versionDesc": "Published on npm as opencode-rune-hub.",
+		"row.check": "Check for updates",
+		"row.checkDesc": "Ask npm once per window whether a newer version is published.",
+		"update.check": "Check",
+		"update.checking": "Checking…",
+		"update.current": "Up to date",
+		"update.available": "New version available",
+		"update.failed": "Check failed",
+		"update.open": "Open npm",
+		"update.later": "Later",
+		"update.badge": "new version",
+		"update.checkedAt": "checked",
 		"u.s": "s",
 		"u.m": "m",
 		"u.h": "h",
@@ -133,6 +155,20 @@ const STR = {
 		"row.warn": "警告阈值",
 		"row.danger": "危险阈值",
 		"row.thresholdDesc": "上下文达到该百分比后开始变色。",
+		"sec.about": "关于",
+		"row.version": "版本",
+		"row.versionDesc": "以 opencode-rune-hub 发布在 npm。",
+		"row.check": "检查更新",
+		"row.checkDesc": "每个窗口向 npm 查询一次是否有新版本。",
+		"update.check": "检查",
+		"update.checking": "检查中…",
+		"update.current": "已是最新",
+		"update.available": "有新版本",
+		"update.failed": "检查失败",
+		"update.open": "打开 npm",
+		"update.later": "以后",
+		"update.badge": "有新版本",
+		"update.checkedAt": "检查于",
 		"u.s": "秒",
 		"u.m": "分钟",
 		"u.h": "小时",
@@ -155,6 +191,8 @@ const DEFAULTS = {
 	accent: "#3FB950",
 	warnColor: "#D29922",
 	dangerColor: "#F85149",
+	// The npm lookup is the plugin's only network request; a manual check still works with it off.
+	checkUpdates: true,
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -170,6 +208,18 @@ module.exports = plugin.defineWindow((ctx) => {
 	const system = ctx.GetService("System");
 	const i18n = ctx.GetService("I18n");
 	const prefs = ctx.GetService("Store").Value("ui", DEFAULTS);
+
+	// Optional services: an older host without one of these still runs every other surface.
+	function service(name) {
+		try {
+			return ctx.GetService(name) || null;
+		} catch (_) {
+			return null;
+		}
+	}
+
+	const http = service("Http");
+	const toast = service("Toast");
 
 	let defaultLang = "en";
 	try {
@@ -226,6 +276,79 @@ module.exports = plugin.defineWindow((ctx) => {
 		} catch (_) {
 			return Date.now();
 		}
+	}
+
+	// npm is only the distribution channel: Rune installs folder plugins, so this module can
+	// neither download nor replace itself. The check asks the registry for the published
+	// version once per window, then offers the package page.
+	const updateState = { state: "idle", latest: null, error: null, checkedAt: 0 };
+
+	function semverNewer(a, b) {
+		const parts = (v) => String(v || "").replace(/^v/i, "").split("-")[0].split(".").map((n) => Number(n) || 0);
+		const x = parts(a);
+		const y = parts(b);
+		for (let i = 0; i < 3; i++) {
+			if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+		}
+		return false;
+	}
+
+	function openPackage() {
+		try {
+			system.OpenExternal(PKG_PAGE);
+		} catch (_) {}
+	}
+
+	function refreshSettings() {
+		try {
+			if (settingsPage) settingsPage.Refresh();
+		} catch (_) {}
+	}
+
+	function checkUpdate(manual) {
+		if (!http || updateState.state === "checking") return Promise.resolve();
+		if (!manual && !conf().checkUpdates) return Promise.resolve();
+		updateState.state = "checking";
+		if (manual) refreshSettings();
+		return http
+			.FetchAsync({ url: PKG_LATEST, headers: { accept: "application/json" }, timeout: 10 })
+			.then((res) => {
+				let body = res && res.json;
+				if (!body && res && res.text) body = JSON.parse(res.text);
+				const latest = body && typeof body.version === "string" ? body.version : null;
+				if (!res || !res.ok || !latest) {
+					throw new Error((res && (res.error || "HTTP " + res.status)) || "no response");
+				}
+				updateState.latest = latest;
+				updateState.error = null;
+				updateState.state = semverNewer(latest, VERSION) ? "available" : "current";
+			})
+			.catch((err) => {
+				updateState.state = "failed";
+				updateState.error = String((err && err.message) || err);
+			})
+			.then(() => {
+				updateState.checkedAt = now();
+				refreshSettings();
+				refresh();
+				if (!manual || !toast) return;
+				if (updateState.state === "available") {
+					toast.Show({
+						title: t("update.available"),
+						description: VERSION + " → " + updateState.latest,
+						actions: [
+							{ label: t("update.open"), variant: "primary", run: () => openPackage() },
+							{ label: t("update.later"), variant: "secondary" },
+						],
+					});
+					return;
+				}
+				if (updateState.state === "current") {
+					toast.Show({ title: t("update.current"), description: VERSION });
+					return;
+				}
+				toast.Show({ title: t("update.failed"), description: updateState.error || "" });
+			});
 	}
 
 	function compact(value) {
@@ -1070,7 +1193,38 @@ module.exports = plugin.defineWindow((ctx) => {
 			}),
 		);
 
-		return ui.col({ w: "full", h: "full", pad: width < 280 ? 10 : 14, gap: 10, scrollY: true }, children);
+		if (updateState.state === "available") {
+			// The only way out of a folder plugin's own copy: tell the user and open the package page.
+			children.push(
+				ui.row(
+					{
+						key: "hub-update-badge",
+						w: "full",
+						gap: 6,
+						align: "center",
+						px: 6,
+						py: 4,
+						radius: 6,
+						hover: "surface-2",
+						press: "surface-3",
+						onPress: () => openPackage(),
+					},
+					[
+						txt("↑", { size: 10, color: p.accent, noWrap: true }),
+						txt(t("update.badge") + " " + updateState.latest, {
+							size: 10,
+							color: "text-muted",
+							truncate: true,
+							grow: 1,
+							shrink: true,
+							minW: 0,
+						}),
+						txt(t("update.open"), { size: 9, color: "text-faint", noWrap: true }),
+					],
+				),
+			);
+		}
+				return ui.col({ w: "full", h: "full", pad: width < 280 ? 10 : 14, gap: 10, scrollY: true }, children);
 	}
 
 	const CONTROL_W = 180;
@@ -1139,6 +1293,33 @@ module.exports = plugin.defineWindow((ctx) => {
 		);
 	}
 
+	function versionRow() {
+		const st = updateState;
+		let description = t("row.versionDesc");
+		if (st.state === "available") description = t("update.available") + " · v" + st.latest;
+		else if (st.state === "current") description = t("update.current") + " · " + VERSION;
+		else if (st.state === "checking") description = t("update.checking");
+		else if (st.state === "failed") description = t("update.failed");
+		const open = st.state === "available";
+		const button = ui.button({
+			key: "hub-version-button",
+			text: open ? t("update.open") : t("update.check"),
+			variant: open ? "primary" : "outline",
+			w: CONTROL_W,
+			disabled: st.state === "checking",
+			onPress: () => {
+				if (open) return openPackage();
+				task.spawn(async () => {
+					await checkUpdate(true);
+				});
+			},
+		});
+		return ui.settingsRow(
+			{ id: "hub.version", title: t("row.version") + " " + VERSION, description: description },
+			control(button),
+		);
+	}
+
 	function renderSettings() {
 		return ui.col({ w: "full", gap: 16 }, [
 			ui.settingsList({ title: t("sec.surfaces") }, [
@@ -1164,6 +1345,10 @@ module.exports = plugin.defineWindow((ctx) => {
 				colorRow("dangerColor", t("row.dangerColor"), ""),
 				thresholdRow("warnAt", t("row.warn"), [50, 60, 70, 80]),
 				thresholdRow("dangerAt", t("row.danger"), [80, 90, 95]),
+			]),
+			ui.settingsList({ title: t("sec.about") }, [
+				switchRow("checkUpdates", t("row.check"), t("row.checkDesc")),
+				versionRow(),
 			]),
 		]);
 	}
@@ -1209,6 +1394,8 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "hub.dangerColor", title: "Danger colour", keywords: "hub color danger" },
 			{ id: "hub.warnAt", title: "Warn at", keywords: "hub context warning" },
 			{ id: "hub.dangerAt", title: "Danger at", keywords: "hub context danger" },
+			{ id: "hub.version", title: "Version", keywords: "hub version npm update 版本 更新" },
+			{ id: "hub.checkUpdates", title: "Check for updates", keywords: "hub update npm 更新" },
 		],
 		render: () => renderSettings(),
 	});
@@ -1306,6 +1493,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		group: "Hub",
 		section: "general",
 		run: () => layout.OpenSettings("hub"),
+	});
+
+	// One lookup of the published version per window, and silence when the host has no Http.
+	task.spawn(async () => {
+		await task.wait(3);
+		if (!stopped) await checkUpdate(false);
 	});
 
 	embeds?.Changed.Connect((id) => {

@@ -1,0 +1,46 @@
+{
+  "name": "opencode-rune-hub",
+  "version": "0.3.24",
+  "description": "A slim status bar and side panel for OpenCode (Rune): status, model, context, cost and agents of the routed session.",
+  "license": "MIT",
+  "author": "CRUDClass",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CRUDClass/opencode-rune-hub.git"
+  },
+  "homepage": "https://github.com/CRUDClass/opencode-rune-hub",
+  "bugs": {
+    "url": "https://github.com/CRUDClass/opencode-rune-hub/issues"
+  },
+  "keywords": [
+    "opencode",
+    "rune",
+    "plugin",
+    "hud",
+    "status-bar",
+    "context",
+    "psychoscript"
+  ],
+  "files": [
+    "init.js",
+    "plugin.toml",
+    "workflow-bundle.js",
+    "WORKFLOW-LICENSES.txt",
+    "icons/",
+    "install.sh",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "cd workflow && bun run build",
+    "version:check": "node scripts/version-check.js",
+    "version:sync": "node scripts/version-check.js --sync",
+    "prepack": "node scripts/version-check.js && cd workflow && bun run build"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
