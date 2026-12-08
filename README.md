@@ -34,6 +34,12 @@ git clone https://github.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode-
 ~/Develop/opencode-rune-hub/install.sh
 ```
 
+The same repository is mirrored on GitCode, which is faster to reach from mainland China — either URL works:
+
+```sh
+git clone https://gitcode.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode-rune-hub
+```
+
 | Platform | Path |
 | --- | --- |
 | macOS | `~/Library/Application Support/rune-opencode/plugins/opencode-hub` |
@@ -100,6 +106,8 @@ npm publish --registry https://registry.npmjs.org --access public
 ```
 
 `prepack` needs Bun because it rebuilds the workflow canvas; the tarball therefore always ships a bundle built from the same sources that were published.
+
+`origin` carries two push URLs (GitHub over HTTPS, GitCode over SSH), so a single `git push origin main --tags` updates both Git links in one step.
 
 ## Acknowledgements
 
