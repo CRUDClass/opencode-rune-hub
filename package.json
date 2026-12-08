@@ -1,6 +1,6 @@
 {
   "name": "opencode-rune-hub",
-  "version": "0.3.24",
+  "version": "0.3.25",
   "description": "A slim status bar and side panel for OpenCode (Rune): status, model, context, cost and agents of the routed session.",
   "license": "MIT",
   "author": "CRUDClass",
