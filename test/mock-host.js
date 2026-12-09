@@ -368,7 +368,9 @@ async function settle(rounds) {
 	check("workflow points the hero at the latest step", !!workflowHero && texts(workflowHero).includes("Step 03"), workflowHero && texts(workflowHero));
 	check("workflow hero is unstyled by default", !!workflowHero && !workflowHero.props.fill && workflowHero.props.outlineWidth === 0, workflowHero && JSON.stringify([workflowHero.props.fill, workflowHero.props.outlineWidth]));
 	check("workflow does not fail a running step whose nested calls succeeded", !!workflowHero && texts(workflowHero).includes("Running") && !texts(workflowHero).includes("Failed"), workflowHero && texts(workflowHero));
+	const scrollBefore = calls.scrolled.length;
 	workflowTicks[0].props.onPress();
+	check("workflow selection does not jump the conversation", calls.scrolled.length === scrollBefore, JSON.stringify(calls.scrolled.slice(scrollBefore)));
 	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
 	let pickedHero = null;
 	const pickedTicks = [];

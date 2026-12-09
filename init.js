@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.6.1";
+const VERSION = "0.6.2";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -156,7 +156,6 @@ const STR = {
 		"workflow.turnFailed": "This turn failed",
 		"workflow.waitPermission": "Waiting for permission",
 		"workflow.waitQuestion": "Waiting for your answer",
-		"workflow.jump": "Jump to message",
 		"workflow.step": "Step",
 		"workflow.failed": "Failed",
 		"workflow.done": "Done",
@@ -305,7 +304,6 @@ const STR = {
 		"workflow.turnFailed": "本轮失败",
 		"workflow.waitPermission": "等待授权",
 		"workflow.waitQuestion": "等待回答",
-		"workflow.jump": "跳到消息",
 		"workflow.step": "步骤",
 		"workflow.failed": "失败",
 		"workflow.done": "完成",
@@ -1658,11 +1656,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		try { panel.Refresh(); } catch (_) {}
 	}
 
-	function workflowPick(s, turnId, stepId) {
-		workflowToggleStep(s, turnId, stepId);
-		workflowJump(s, stepId);
-	}
-
 	function workflowIsExpanded(s, promptId) {
 		const key = workflowScope(s);
 		const saved = workflowOpen.get(key);
@@ -1678,11 +1671,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (workflowOpen.get(key) === promptId) workflowOpen.delete(key);
 		else workflowOpen.set(key, promptId);
 		try { panel.Refresh(); } catch (_) {}
-	}
-
-	function workflowJump(s, messageId) {
-		if (!messageId) return;
-		try { timeline.ScrollToMessage(s.id, messageId, { highlight: true }); } catch (_) {}
 	}
 
 	function workflowColor(status) {
@@ -1831,7 +1819,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			clip: true,
 			hover: "surface-3",
 			press: "surface-3",
-			onPress: () => workflowPick(s, turnId, step.id),
+			onPress: () => workflowToggleStep(s, turnId, step.id),
 			help: step.title,
 		}, [
 			ui.box({ w: 2, h: "full", shrink: false, fill: state.color }),
@@ -1854,7 +1842,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				align: "center",
 				gap: 2,
 				pin: { left: Math.round(index * slot), top: 0 },
-				onPress: () => workflowPick(s, turnId, step.id),
+				onPress: () => workflowToggleStep(s, turnId, step.id),
 				help: step.title,
 			}, [
 				ui.box({
@@ -1890,7 +1878,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			fill: selected ? "surface-2" : undefined,
 			hover: "surface-2",
 			press: "surface-3",
-			onPress: () => workflowPick(s, turnId, step.id),
+			onPress: () => workflowToggleStep(s, turnId, step.id),
 			enter: step.pulse ? anim("fade slide-up") : undefined,
 			help: step.title,
 		}, [
@@ -1959,7 +1947,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				clip: true,
 				hover: "surface-2",
 				press: "surface-3",
-				onPress: () => workflowPick(s, turnId, step.id),
+				onPress: () => workflowToggleStep(s, turnId, step.id),
 				enter: step.pulse ? anim("fade slide-up") : undefined,
 				help: step.title,
 			}, [
