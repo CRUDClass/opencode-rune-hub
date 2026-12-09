@@ -5,13 +5,10 @@
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
-let workflowHtml;
-try { workflowHtml = require("./workflow-bundle.js"); } catch (_) {}
-
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.5.1";
+const VERSION = "0.6.0";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -147,6 +144,38 @@ const STR = {
 		"turn.last": "last turn",
 		"changes.all": "Show all",
 		"workflow.calls": "calls",
+		"workflow.title": "Workflow",
+		"workflow.steps": "steps",
+		"workflow.expand": "Open whole turn",
+		"workflow.collapse": "Collapse turn",
+		"workflow.parallel": "parallel",
+		"workflow.earlier": "earlier steps",
+		"workflow.noTools": "No tool calls in this turn",
+		"workflow.loading": "Reading the turn…",
+		"workflow.unavailable": "Workflow unavailable",
+		"workflow.turnFailed": "This turn failed",
+		"workflow.waitPermission": "Waiting for permission",
+		"workflow.waitQuestion": "Waiting for your answer",
+		"workflow.jump": "Jump to message",
+		"workflow.step": "Step",
+		"workflow.failed": "Failed",
+		"workflow.done": "Done",
+		"workflow.running": "Running",
+		"workflow.receiving": "Receiving",
+		"workflow.pending": "Queued",
+		"workflow.you": "You",
+		"workflow.thisTurn": "This turn",
+		"verb.read": "Read",
+		"verb.write": "Write",
+		"verb.edit": "Edit",
+		"verb.search": "Search",
+		"verb.run": "Run",
+		"verb.fetch": "Fetch",
+		"verb.agent": "Agent",
+		"verb.todos": "Todos",
+		"verb.graph": "Graph",
+		"verb.tool": "Tool",
+		"verb.tools": "Tools",
 		"recent.unit": "turns",
 		"agents.more": "more",
 	},
@@ -262,6 +291,38 @@ const STR = {
 		"turn.last": "上一轮",
 		"changes.all": "展开全部",
 		"workflow.calls": "次调用",
+		"workflow.title": "工作流",
+		"workflow.steps": "步",
+		"workflow.expand": "展开整轮",
+		"workflow.collapse": "收起整轮",
+		"workflow.parallel": "并行",
+		"workflow.earlier": "个更早步骤",
+		"workflow.noTools": "本轮没有工具调用",
+		"workflow.loading": "正在读取本轮…",
+		"workflow.unavailable": "工作流不可用",
+		"workflow.turnFailed": "本轮失败",
+		"workflow.waitPermission": "等待授权",
+		"workflow.waitQuestion": "等待回答",
+		"workflow.jump": "跳到消息",
+		"workflow.step": "步骤",
+		"workflow.failed": "失败",
+		"workflow.done": "完成",
+		"workflow.running": "运行中",
+		"workflow.receiving": "接收中",
+		"workflow.pending": "排队",
+		"workflow.you": "你",
+		"workflow.thisTurn": "本轮请求",
+		"verb.read": "读取",
+		"verb.write": "写入",
+		"verb.edit": "编辑",
+		"verb.search": "搜索",
+		"verb.run": "执行",
+		"verb.fetch": "抓取",
+		"verb.agent": "代理",
+		"verb.todos": "待办",
+		"verb.graph": "图谱",
+		"verb.tool": "工具",
+		"verb.tools": "工具",
 		"recent.unit": "轮",
 		"agents.more": "个更多",
 	},
@@ -297,7 +358,6 @@ module.exports = plugin.defineWindow((ctx) => {
 	const timeline = ctx.GetService("Timeline");
 	const layout = ctx.GetService("Layout");
 	const server = ctx.GetService("Server");
-	const embeds = ctx.GetService("Embeds");
 	const theme = ctx.GetService("Theme");
 	const app = ctx.GetService("App");
 	const system = ctx.GetService("System");
@@ -1250,8 +1310,6 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	const workflowCache = new Map();
-	const workflowEmbed = { retryAt: 0 };
-	const workflowColors = { streaming: "status-warning", running: "status-warning", completed: "status-success", error: "status-danger" };
 
 	async function loadWorkflow(s) {
 		const messages = [];
@@ -1344,28 +1402,20 @@ module.exports = plugin.defineWindow((ctx) => {
 		return entry;
 	}
 
-	// A turn is a vertical run of steps; the canvas gives it only the height it earns.
-	// Eight one-row steps fit a 360 window at ~97%; longer turns are marked, not squeezed.
-	const workflowMinHeight = 132;
-	const workflowMaxHeight = 360;
-	const workflowPromptHeight = 32;
-	const workflowStepGap = 4;
-	const workflowStepPad = 4;
-	const workflowChipHeight = 28;
-	const workflowChipGap = 4;
-	const workflowGutter = 34;
-	const workflowChipMin = 100;
+	// Live Trace: a turn is a timeline, not a node graph. The current step is the only
+	// bright object; the rest is annotation. These are the fixed measures the view composes.
+	const workflowPromptHeight = 42;
+	const workflowHeroHeight = 70;
+	const workflowHeroErrorHeight = 92;
+	const workflowTickHeight = 36;
+	const workflowRecentHeight = 25;
+	const workflowNoteHeight = 18;
+	const workflowToggleHeight = 26;
+	const workflowExpandedHeight = 360;
+	const workflowMaxRecent = 3;
+	const workflowMaxTicks = 12;
 	const workflowMaxSteps = 8;
-	const workflowFallback = { idle: "#8B949E", streaming: "#D29922", running: "#D29922", completed: "#3FB950", error: "#F85149" };
-	const mcpIcon = "M8 3v5m8-5v5M6 8h12v3a6 6 0 0 1-12 0V8zm6 9v4";
-	const workflowKinds = [
-		{ tools: /^(?:mcp_+)?codegr(?:aph|ade)(_|$)/, icon: "M6 12h5m2-1 4-5m-4 7 4 5M4 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0zm6 0a2 2 0 1 0 4 0 2 2 0 1 0-4 0zm6-7a2 2 0 1 0 4 0 2 2 0 1 0-4 0zm0 14a2 2 0 1 0 4 0 2 2 0 1 0-4 0z" },
-		{ tools: /^(read|write|edit|apply_patch)$/, icon: "M6 3h8l4 4v14H6zM14 3v5h4m-9 4h6m-6 4h6" },
-		{ tools: /^(glob|grep|search|list_files|rg)$/, icon: "M4 7h6l2 2h8v9H4z" },
-		{ tools: /^(bash|shell|terminal|exec|run|build|test)(_|$)/, icon: "M5 7l5 5-5 5m8 0h6" },
-		{ tools: /^(web|browser|fetch|http)(_|$)|^web(fetch|search)$/, icon: "M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM4 12h16m-8-8c4 4 4 12 0 16m0-16c-4 4-4 12 0 16" },
-		{ tools: /^(task|subagent|agent|todo|todowrite|todoread)(_|$)/, icon: "M12 5v4m-6 5v-3h12v3m-6-5v5M4 15h4v4H4zm6 0h4v4h-4zm6 0h4v4h-4z" },
-	];
+	const workflowCollapsedMin = 156;
 
 	function workflowString(value) {
 		return typeof value === "string" && value.trim() ? value.trim() : "";
@@ -1471,8 +1521,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	function workflowCall(part, ordinal) {
 		const name = part.name.trim();
-		const normalized = name.toLowerCase().replace(/[-.]/g, "_");
-		const kind = workflowKinds.find((item) => item.tools.test(normalized));
 		const input = part.state?.input;
 		const metadata = part.state?.metadata || part.metadata;
 		const created = part.time?.created || part.time?.ran || 0;
@@ -1481,7 +1529,6 @@ module.exports = plugin.defineWindow((ctx) => {
 			name: name,
 			status: part.state?.status || "pending",
 			time: part.time || {},
-			icon: kind?.icon || mcpIcon,
 			primary: workflowPrimary(name, input, metadata),
 			diff: workflowDiff(input, metadata),
 			error: workflowError(part),
@@ -1514,7 +1561,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		return Number.isFinite(start) ? Math.max(0, nowMs - start) : null;
 	}
 
-	function workflowStepStats(step, nowMs) {
+	function workflowStepStats(step, nowMs, live) {
 		let start = Infinity;
 		let end = 0;
 		let active = false;
@@ -1524,18 +1571,18 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (call.status === "running" || call.status === "streaming") active = true;
 			if (Number.isFinite(call.time?.completed)) end = Math.max(end, call.time.completed);
 		}
-		if (active) end = Math.max(end, nowMs);
+		if (active && live) end = Math.max(end, nowMs);
 		const ms = Number.isFinite(start) && end >= start ? end - start : null;
-		return { start: Number.isFinite(start) ? start : 0, end: end, ms: ms, active: active };
+		return { start: Number.isFinite(start) ? start : 0, end: end, ms: ms, active: active && live };
 	}
 
-	function workflowMaxConcurrent(calls) {
+	function workflowMaxConcurrent(calls, live) {
 		const events = [];
 		const nowMs = now();
 		for (const call of calls) {
 			const start = Number.isFinite(call.time?.ran) ? call.time.ran : call.time?.created;
 			const end = Number.isFinite(call.time?.completed) ? call.time.completed
-				: call.status === "running" || call.status === "streaming" ? nowMs : null;
+				: live && (call.status === "running" || call.status === "streaming") ? nowMs : null;
 			if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) continue;
 			events.push([start, 1], [end, -1]);
 		}
@@ -1549,48 +1596,121 @@ module.exports = plugin.defineWindow((ctx) => {
 		return Math.max(1, max);
 	}
 
-	function workflowCallSecondary(call, states, nowMs) {
-		const bits = [workflowClip(call.name, 22)];
-		if (call.status === "error") {
-			bits.push(states.error);
-			if (call.error) bits.push(workflowClip(call.error, 46));
-		} else if (call.status === "running" || call.status === "streaming") {
-			bits.push(states[call.status]);
-			const ms = workflowCallElapsed(call, nowMs);
-			if (ms !== null) bits.push(shortElapsed(ms));
-		} else if (call.status === "completed") {
-			bits.push(states.completed);
-			const ms = workflowCallElapsed(call, nowMs);
-			if (ms !== null) bits.push(shortElapsed(ms));
-		} else {
-			bits.push("—");
-		}
-		if (call.diff && (call.diff.added || call.diff.removed)) bits.push("+" + call.diff.added + " −" + call.diff.removed);
-		return bits.join(" · ");
+	const workflowOpen = new Map();
+
+	function workflowScope(s) {
+		return JSON.stringify([s.serverId, s.id]);
 	}
 
-	function workflowLayout(steps, width, hidden) {
-		const contentWidth = Math.max(48, width - workflowGutter - workflowStepPad * 2);
-		const laid = [];
-		let y = 8;
-		const prompt = { top: y, height: workflowPromptHeight };
-		y += workflowPromptHeight + workflowStepGap;
-		let note = null;
-		if (hidden > 0) {
-			note = { top: y, height: 18 };
-			y += note.height + workflowStepGap;
+	function workflowIsExpanded(s, promptId) {
+		const key = workflowScope(s);
+		const saved = workflowOpen.get(key);
+		if (saved && saved !== promptId) {
+			workflowOpen.delete(key);
+			return false;
 		}
-		for (const step of steps) {
-			const count = Math.max(1, step.calls.length);
-			const columns = Math.max(1, Math.min(3, count, Math.floor((contentWidth + workflowChipGap) / (workflowChipMin + workflowChipGap))));
-			const rows = Math.max(1, Math.ceil(count / columns));
-			const height = workflowStepPad * 2 + rows * workflowChipHeight + (rows - 1) * workflowChipGap;
-			laid.push({ ...step, top: y, height: height, columns: columns, rows: rows });
-			y += height + workflowStepGap;
+		return saved === promptId;
+	}
+
+	function workflowToggleTurn(s, promptId) {
+		const key = workflowScope(s);
+		if (workflowOpen.get(key) === promptId) workflowOpen.delete(key);
+		else workflowOpen.set(key, promptId);
+		try { panel.Refresh(); } catch (_) {}
+	}
+
+	function workflowJump(s, messageId) {
+		if (!messageId) return;
+		try { timeline.ScrollToMessage(s.id, messageId, { highlight: true }); } catch (_) {}
+	}
+
+	function workflowColor(status) {
+		if (status === "error") return "status-danger";
+		if (status === "running" || status === "streaming") return "status-warning";
+		if (status === "completed") return "status-success";
+		return "text-faint";
+	}
+
+	function workflowStatusLabel(status) {
+		if (status === "error") return t("workflow.failed");
+		if (status === "completed") return t("workflow.done");
+		if (status === "streaming") return t("workflow.receiving");
+		if (status === "running") return t("workflow.running");
+		return t("workflow.pending");
+	}
+
+	function workflowVerb(name) {
+		const n = String(name || "").toLowerCase().replace(/[-.]/g, "_");
+		if (/(read|cat|file_read|notebook_read)/.test(n)) return t("verb.read");
+		if (/(write|create|file_write)/.test(n)) return t("verb.write");
+		if (/(edit|patch|apply)/.test(n)) return t("verb.edit");
+		if (/(grep|glob|search|rg|list_files)/.test(n)) return t("verb.search");
+		if (/(bash|shell|terminal|exec|run|build|test|execute)/.test(n)) return t("verb.run");
+		if (/(web|fetch|http|browser|url)/.test(n)) return t("verb.fetch");
+		if (/(task|subagent|agent)/.test(n)) return t("verb.agent");
+		if (/(todo)/.test(n)) return t("verb.todos");
+		if (/(codegraph|graph)/.test(n)) return t("verb.graph");
+		return t("verb.tool");
+	}
+
+	function workflowStepVerb(calls) {
+		const seen = new Set(calls.map((call) => workflowVerb(call.name)));
+		return seen.size === 1 ? Array.from(seen)[0] : t("verb.tools");
+	}
+
+	function workflowStepTools(calls) {
+		const seen = new Set();
+		const tools = [];
+		for (const call of calls) {
+			if (seen.has(call.name)) continue;
+			seen.add(call.name);
+			tools.push(call);
 		}
-		const contentHeight = y + 8;
-		const viewportHeight = Math.min(workflowMaxHeight, Math.max(workflowMinHeight, contentHeight));
-		return { width: width, contentWidth: contentWidth, prompt: prompt, note: note, steps: laid, contentHeight: contentHeight, viewportHeight: viewportHeight };
+		return tools;
+	}
+
+	function workflowStepDiff(calls) {
+		let added = 0;
+		let removed = 0;
+		for (const call of calls) {
+			if (!call.diff) continue;
+			added += call.diff.added || 0;
+			removed += call.diff.removed || 0;
+		}
+		return added || removed ? { added: added, removed: removed } : null;
+	}
+
+	function workflowStepViews(steps, s, nowMs) {
+		const live = !!s.busy;
+		return steps.map((step, ordinal) => {
+			const status = workflowStepStatus(step.calls);
+			const stats = workflowStepStats(step, nowMs, live);
+			const active = live && (status === "running" || status === "streaming");
+			const focus = step.calls.find((call) => call.status === "error")
+				|| step.calls.find((call) => call.status === "running" || call.status === "streaming")
+				|| step.calls.find((call) => call.status === "pending")
+				|| step.calls[step.calls.length - 1];
+			const tools = workflowStepTools(step.calls);
+			const diff = workflowStepDiff(step.calls);
+			const error = step.calls.map((call) => call.error).find(Boolean) || "";
+			const index = String(ordinal + 1).padStart(2, "0");
+			const verb = workflowStepVerb(step.calls);
+			return {
+				id: String(step.id),
+				status: status,
+				active: active,
+				index: index,
+				verb: verb,
+				primary: focus?.primary || t("workflow.noTools"),
+				toolNames: tools.map((call) => call.name).join(", "),
+				parallel: workflowMaxConcurrent(step.calls, live),
+				diffText: diff ? "+" + diff.added + " −" + diff.removed : "",
+				error: error,
+				meta: stats.ms === null ? "—" : shortElapsed(stats.ms),
+				pulse: step.pulse,
+				title: [t("workflow.step") + " " + index, verb, focus?.primary, error].filter(Boolean).join(" · "),
+			};
+		});
 	}
 
 	function workflowFrame(s, height, child) {
@@ -1608,251 +1728,313 @@ module.exports = plugin.defineWindow((ctx) => {
 			enter: anim("fade"),
 			layout: layoutOn(),
 			exit: anim("fade"),
+		}, [child]);
+	}
+
+	function workflowPrompt(s, prompt) {
+		const color = s.status === "error" ? "status-danger" : s.busy ? "status-warning" : "status-success";
+		return ui.row({
+			key: "hub-workflow-prompt",
+			w: "full",
+			h: workflowPromptHeight,
+			minH: workflowPromptHeight,
+			shrink: false,
+			px: 10,
+			gap: 8,
+			align: "center",
+			clip: true,
+			onPress: prompt?.id ? () => workflowJump(s, prompt.id) : undefined,
 		}, [
-			ui.box({ w: "full", h: "full", opacity: s.busy ? 1 : 0.82 }, [child]),
+			ui.box({ w: 2, h: "full", shrink: false, fill: color, radius: 1 }),
+			ui.col({ grow: 1, minW: 0, gap: 1 }, [
+				txt(t("workflow.you"), { size: 9, mono: true, color: "text-muted", noWrap: true }),
+				txt(prompt?.text ? oneLine(prompt.text) : t("workflow.thisTurn"), {
+					size: 11,
+					color: "text-strong",
+					truncate: true,
+					noWrap: true,
+					w: "full",
+					help: prompt?.text ? workflowClip(oneLine(prompt.text), 400) : "",
+				}),
+			]),
 		]);
 	}
 
-	// The native fallback is a readable log, not a second design. It is what an older
-	// host shows when the React Flow embed is unavailable, and it is also the layer tests
-	// can inspect without a browser.
-	function workflowNative(promptView, steps, hidden, layout, width, zh) {
-		const gap = workflowChipGap;
-		const contentW = Math.max(44, width - workflowGutter - 18);
-		const promptRow = ui.col({ key: "hub-workflow-prompt", w: "full", h: workflowPromptHeight, shrink: false, px: 8, py: 4, gap: 2, clip: true }, [
+	function workflowHero(s, step, state, width) {
+		const height = state.error ? workflowHeroErrorHeight : workflowHeroHeight;
+		const meta = [];
+		if (state.hint) meta.push(state.hint);
+		if (step.toolNames) meta.push(step.toolNames);
+		if (step.parallel > 1) meta.push(t("workflow.parallel") + " " + step.parallel);
+		if (step.diffText) meta.push(step.diffText);
+		const children = [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
-				txt(promptView.label, { size: 9, mono: true, color: "text-muted", noWrap: true }),
+				txt(t("workflow.step") + " " + step.index, { size: 9, mono: true, tabular: true, color: "text-muted", noWrap: true }),
+				txt(step.verb, { size: 10, weight: "medium", color: "text-strong", noWrap: true }),
 				ui.spacer(),
-				txt(promptView.meta, { size: 9, mono: true, tabular: true, color: "text-muted", noWrap: true }),
+				txt(state.label, { size: 9, color: state.color, noWrap: true }),
+				txt(step.meta, { size: 9, mono: true, tabular: true, color: "text-muted", w: 40, textAlign: "end", noWrap: true }),
 			]),
-			txt(promptView.text, { size: 10, color: "text-strong", truncate: true, noWrap: true, w: "full" }),
-		]);
-		const children = [promptRow];
-		if (hidden) children.push(ui.row({ key: "hub-workflow-note", w: "full", h: 18, shrink: false, px: 8, align: "center" }, [
-			txt("+" + hidden + " " + (zh ? "个更早步骤" : "earlier steps"), { size: 9, color: "text-muted", noWrap: true }),
+			txt(step.primary, { size: 12, weight: "medium", color: state.error ? "status-danger" : "text-chrome", truncate: true, noWrap: true, w: "full" }),
+			meta.length ? txt(meta.join(" · "), { size: 9, mono: true, color: "text-muted", truncate: true, noWrap: true, w: "full" }) : null,
+		];
+		if (state.error) children.push(txt(state.error, { size: 9, color: "status-danger", maxLines: 2, w: "full", wrap: true }));
+		if (state.active) children.push(ui.box({ w: "full", h: 2, minH: 2, shrink: false, radius: 1, fill: "surface-3", clip: true }, [
+			ui.box({ w: Math.max(24, Math.round((width - 24) * 0.36)), h: 2, radius: 1, fill: state.color, loop: anim("blink:1.8:0.55") }),
 		]));
-		for (const step of steps) {
-			const rows = [];
-			for (let offset = 0; offset < step.calls.length; offset += step.columns) {
-				const rowCalls = step.calls.slice(offset, offset + step.columns);
-				const chipW = Math.max(36, (contentW - (step.columns - 1) * gap) / step.columns);
-				rows.push(ui.row({ key: "hub-workflow-calls-" + step.id + "-" + offset, w: "full", gap: gap, align: "center" }, rowCalls.map((call) => ui.box({
-					key: "hub-workflow-call-" + call.id,
-					w: chipW,
-					minW: chipW,
-					h: workflowChipHeight,
-					shrink: false,
-					fill: "surface-2",
-					border: call.active || call.status === "error" ? call.colorToken : "border-weak",
-					borderWidth: 1,
-					radius: 5,
-					clip: true,
-					px: 5,
-					py: 2,
-				}, [
-					ui.row({ w: "full", h: "full", gap: 4, align: "center" }, [
-						ui.box({ w: 5, h: 5, radius: 3, shrink: false, fill: call.colorToken }),
-						ui.col({ grow: 1, minW: 0, gap: 0 }, [
-							txt(call.primary, { size: 10, color: "text-strong", truncate: true, noWrap: true, w: "full" }),
-							txt(call.secondary, { size: 9, color: call.status === "error" ? "status-danger" : "text-muted", truncate: true, noWrap: true, w: "full" }),
-						]),
+		return ui.row({
+			key: "hub-trace-hero",
+			w: "full",
+			h: height,
+			minH: height,
+			shrink: false,
+			align: "stretch",
+			fill: "surface-2",
+			radius: 6,
+			clip: true,
+			hover: "surface-3",
+			press: "surface-3",
+			onPress: () => workflowJump(s, step.id),
+			help: step.title,
+		}, [
+			ui.box({ w: 2, h: "full", shrink: false, fill: state.color }),
+			ui.col({ grow: 1, minW: 0, px: 10, py: 7, gap: 2 }, children),
+		]);
+	}
+
+	function workflowTicks(s, steps, current, width) {
+		const trace = steps.length > workflowMaxTicks ? steps.slice(-workflowMaxTicks) : steps;
+		const stripW = Math.max(80, width - 22);
+		const slot = stripW / trace.length;
+		const cells = trace.map((step, index) => {
+			const active = step.id === current.id;
+			const color = workflowColor(step.status);
+			return ui.col({
+				key: "hub-trace-tick-" + step.id,
+				w: slot,
+				h: 22,
+				shrink: false,
+				align: "center",
+				gap: 2,
+				pin: { left: Math.round(index * slot), top: 0 },
+				onPress: () => workflowJump(s, step.id),
+				help: step.title,
+			}, [
+				ui.box({
+					w: 7, h: 7, radius: 4, shrink: false,
+					fill: color,
+					opacity: active ? 1 : step.status === "pending" ? 0.35 : 0.82,
+					outline: active ? color : undefined,
+					outlineWidth: active ? 1 : 0,
+				}),
+				txt(step.index, { size: 9, mono: true, tabular: true, color: active ? "text-strong" : "text-muted", noWrap: true }),
+			]);
+		});
+		return ui.box({ key: "hub-trace-ticks", w: "full", h: workflowTickHeight, minH: workflowTickHeight, shrink: false, px: 10, clip: true }, [
+			ui.box({ w: "full", h: 1, shrink: false, fill: "border-weak", pin: { left: 0, top: 3 } }),
+			...cells,
+		]);
+	}
+
+	function workflowRecentRow(s, step) {
+		const color = workflowColor(step.status);
+		const meta = step.error ? workflowClip(step.error, 28) : step.diffText || step.meta;
+		return ui.row({
+			key: "hub-trace-recent-" + step.id,
+			w: "full",
+			h: workflowRecentHeight,
+			minH: workflowRecentHeight,
+			shrink: false,
+			gap: 6,
+			align: "center",
+			px: 6,
+			radius: 4,
+			hover: "surface-2",
+			press: "surface-3",
+			onPress: () => workflowJump(s, step.id),
+			enter: step.pulse ? anim("fade slide-up") : undefined,
+			help: step.title,
+		}, [
+			txt(step.index, { size: 9, mono: true, tabular: true, color: "text-faint", w: 18, noWrap: true }),
+			ui.box({ w: 6, h: 6, radius: 3, shrink: false, fill: color, opacity: step.status === "pending" ? 0.4 : 0.86 }),
+			txt(step.verb, { size: 9, color: "text-muted", noWrap: true }),
+			txt(step.primary, { size: 10, color: step.error ? "status-danger" : "text-strong", truncate: true, grow: 1, shrink: true, minW: 0 }),
+			txt(meta, { size: 9, mono: true, tabular: true, color: step.error ? "status-danger" : "text-muted", w: 44, textAlign: "end", noWrap: true }),
+		]);
+	}
+
+	function workflowToggle(s, promptId, expanded) {
+		return ui.row({
+			key: "hub-trace-toggle",
+			w: "full",
+			h: workflowToggleHeight,
+			minH: workflowToggleHeight,
+			shrink: false,
+			px: 10,
+			gap: 6,
+			align: "center",
+			hover: "surface-2",
+			press: "surface-3",
+			onPress: () => workflowToggleTurn(s, promptId),
+		}, [
+			txt(expanded ? t("workflow.collapse") : t("workflow.expand"), { size: 9, color: "text-muted", noWrap: true }),
+			ui.spacer(),
+			txt(expanded ? "↑" : "→", { size: 9, color: "text-faint", noWrap: true }),
+		]);
+	}
+
+	function workflowCollapsed(s, visible, recent, hidden, current, state, bodyH, width) {
+		const blocks = [workflowHero(s, current, state, width)];
+		if (visible.length > 1) blocks.push(workflowTicks(s, visible, current, width));
+		if (recent.length) blocks.push(ui.col({ w: "full", gap: 0 }, recent.map((step) => workflowRecentRow(s, step))));
+		if (hidden) blocks.push(ui.row({ key: "hub-trace-earlier", w: "full", h: workflowNoteHeight, minH: workflowNoteHeight, shrink: false, align: "center" }, [
+			txt("+" + hidden + " " + t("workflow.earlier"), { size: 9, color: "text-muted", noWrap: true }),
+		]));
+		return ui.col({ key: "hub-trace-collapsed", w: "full", h: bodyH, minH: bodyH, shrink: false, px: 10, py: 6, gap: 6, clip: true }, blocks);
+	}
+
+	function workflowExpanded(s, visible, currentId, width) {
+		const innerW = Math.max(80, width - 22);
+		const rowW = Math.max(48, innerW - 18);
+		const gap = 2;
+		let y = 0;
+		let lastHeight = 34;
+		const rows = [];
+		const nodes = [];
+		for (const step of visible) {
+			const current = step.id === currentId;
+			const height = step.error ? 42 : 34;
+			const color = workflowColor(step.status);
+			const meta = step.error ? [t("workflow.failed"), step.toolNames, step.error].filter(Boolean).join(" · ") : [workflowStatusLabel(step.status), step.toolNames, step.parallel > 1 ? t("workflow.parallel") + " " + step.parallel : "", step.diffText].filter(Boolean).join(" · ");
+			rows.push(ui.row({
+				key: "hub-trace-step-" + step.id,
+				pin: { left: 18, top: y },
+				w: rowW,
+				h: height,
+				minH: height,
+				shrink: false,
+				align: "stretch",
+				gap: 0,
+				fill: current ? "surface-2" : undefined,
+				radius: 4,
+				clip: true,
+				hover: "surface-2",
+				press: "surface-3",
+				onPress: () => workflowJump(s, step.id),
+				enter: step.pulse ? anim("fade slide-up") : undefined,
+				help: step.title,
+			}, [
+				current ? ui.box({ w: 2, h: "full", shrink: false, fill: color }) : null,
+				ui.col({ grow: 1, minW: 0, px: 6, py: 3, gap: 1 }, [
+					ui.row({ w: "full", gap: 5, align: "center" }, [
+						txt(step.index, { size: 9, mono: true, tabular: true, color: current ? "text-strong" : "text-faint", w: 18, noWrap: true }),
+						txt(step.verb, { size: 10, weight: "medium", color: current ? "text-chrome" : "text-muted", noWrap: true }),
+						txt(step.primary, { size: 10, color: step.error ? "status-danger" : "text-strong", truncate: true, grow: 1, shrink: true, minW: 0 }),
+						txt(step.meta, { size: 9, mono: true, tabular: true, color: "text-muted", w: 38, textAlign: "end", noWrap: true }),
 					]),
-				]))));
-			}
-			children.push(ui.box({ key: "hub-workflow-step-" + step.id, w: "full", h: step.height, minH: step.height, shrink: false, px: workflowStepPad, clip: true }, [
-				ui.row({ w: "full", h: "full", gap: 4, align: "stretch" }, [
-					ui.col({ w: workflowGutter, shrink: false, align: "end", justify: "center", gap: 1, pr: 4 }, [
-						txt(step.index + (step.parallel > 1 ? " ∥" : ""), { size: 9, mono: true, tabular: true, color: "text-muted", noWrap: true }),
-						txt(step.meta, { size: 9, mono: true, tabular: true, color: "text-muted", noWrap: true }),
-					]),
-					ui.box({ w: 1, h: "full", shrink: false, fill: step.active || step.status === "error" ? step.colorToken : "border-weak" }),
-					ui.col({ grow: 1, minW: 0, gap: gap, clip: true }, rows),
+					txt(meta, { size: 9, mono: true, color: step.error ? "status-danger" : "text-muted", truncate: true, noWrap: true, w: "full" }),
 				]),
 			]));
+			nodes.push(ui.box({
+				key: "hub-trace-node-" + step.id,
+				pin: { left: current ? 3 : 4, top: y + 4 },
+				w: current ? 9 : 7,
+				h: current ? 9 : 7,
+				radius: 5,
+				shrink: false,
+				fill: color,
+				opacity: current ? 1 : 0.72,
+				outline: current ? color : undefined,
+				outlineWidth: current ? 1 : 0,
+			}));
+			lastHeight = height;
+			y += height + gap;
 		}
-		return ui.col({ key: "hub-workflow-native", w: "full", h: "full", gap: 0, scrollY: layout.contentHeight > layout.viewportHeight, clip: true }, children);
+		const contentH = Math.max(1, y - gap);
+		const lastY = y - gap - lastHeight;
+		const spine = ui.box({ key: "hub-trace-spine", w: 1, h: Math.max(1, lastY), shrink: false, fill: "border-weak", pin: { left: 7, top: 8 } });
+		const viewH = workflowExpandedHeight - workflowPromptHeight - 2 - workflowToggleHeight - 12;
+		return ui.col({
+			key: "hub-trace-expanded-scroll",
+			w: "full",
+			grow: 1,
+			shrink: true,
+			minH: 0,
+			scrollY: contentH > viewH,
+			stickBottom: true,
+			clip: true,
+			px: 10,
+			pt: 6,
+			pb: 6,
+		}, [
+			ui.box({ key: "hub-trace-expanded-content", w: "full", h: contentH, minH: contentH, shrink: false, clip: true }, [spine, ...nodes, ...rows]),
+		]);
 	}
 
-	// The embed keeps the viewport it was created with; every fit affordance lives inside
-	// React Flow, and the native frame only carries the background, the border and the height.
-	function workflowGraph(s, promptView, steps, hidden, zh, scope, revision, availableWidth) {
-		const width = Math.max(160, Math.round(availableWidth || 280));
-		const layout = workflowLayout(steps, width, hidden);
-		const dark = !!theme?.IsDark?.();
-		const background = solidColor("surface-1", dark ? "#161b22" : "#f6f8fa");
-		const surface = themeColor("surface-2", dark ? "#21262d" : "#ffffff");
-		const border = themeColor("border-weak", dark ? "#30363d" : "#d0d7de");
-		const grid = themeColor("border-weak", dark ? "#30363d" : "#d8dee4");
-		const textStrong = themeColor("text-strong", dark ? "#e6edf3" : "#1f2328");
-		const textMuted = themeColor("text-muted", dark ? "#8b949e" : "#656d76");
-		const accent = themeColor("accent", "#58A6FF");
-		const note = layout.note ? { count: hidden, top: layout.note.top, height: layout.note.height, text: "+" + hidden + " " + (zh ? "个更早步骤" : "earlier steps") } : null;
-		const payload = {
-			type: "hub-workflow",
-			scope: scope,
-			revision: revision,
-			description: zh ? "按步骤展开的工具调用" : "Tool calls by step",
-			reduced: motionLevel() !== "full",
-			dark: dark,
-			background: background,
-			surface: surface,
-			border: border,
-			grid: grid,
-			textStrong: textStrong,
-			textMuted: textMuted,
-			accent: accent,
-			prompt: promptView,
-			steps: layout.steps,
-			note: note,
-			layout: {
-				width: width,
-				promptTop: layout.prompt.top,
-				promptHeight: layout.prompt.height,
-				stepGap: workflowStepGap,
-				gutter: workflowGutter,
-				chipHeight: workflowChipHeight,
-				chipGap: workflowChipGap,
-				contentHeight: layout.contentHeight,
-				viewportHeight: layout.viewportHeight,
-			},
-		};
-		if (workflowHtml && embeds?.Available()) {
-			const state = workflowEmbed.id && embeds.State(workflowEmbed.id);
-			if (state?.status === "ready") {
-				const stamp = JSON.stringify(payload);
-				if (workflowEmbed.renderedScope === scope) {
-					if (workflowEmbed.stamp !== stamp && embeds.PostMessage(workflowEmbed.id, payload)) workflowEmbed.stamp = stamp;
-					return workflowFrame(s, layout.viewportHeight, ui.embed({ w: "full", h: "full", embed: workflowEmbed.id }));
-				}
-				if (embeds.EvalAsync && !workflowEmbed.checking && now() >= (workflowEmbed.checkAfter || 0)) {
-					const id = workflowEmbed.id;
-					workflowEmbed.checking = true;
-					task.spawn(async () => {
-						try {
-							const mounted = await embeds.EvalAsync(id, [
-								"(() => {",
-								"window.dispatchEvent(new CustomEvent('opencode:message', { detail: " + stamp + " }));",
-								"return !!document.querySelector('.react-flow');",
-								"})()",
-							].join("\n"));
-							if (mounted && workflowEmbed.id === id) {
-								workflowEmbed.renderedScope = scope;
-								workflowEmbed.stamp = stamp;
-							}
-						} catch (_) {
-						} finally {
-							workflowEmbed.checking = false;
-							workflowEmbed.checkAfter = now() + 2000;
-							if (!stopped && workflowEmbed.renderedScope === scope) panel.Refresh();
-						}
-					});
-				} else if (!embeds.EvalAsync && workflowEmbed.stamp !== stamp && embeds.PostMessage(workflowEmbed.id, payload)) {
-					workflowEmbed.stamp = stamp;
-				}
-			} else {
-				if (state?.status === "error" || state?.status === "unavailable" || state?.status === "closed") {
-					embeds.Close(workflowEmbed.id);
-					workflowEmbed.id = null;
-					workflowEmbed.stamp = null;
-					workflowEmbed.renderedScope = null;
-					workflowEmbed.retryAt = now() + 30000;
-				}
-				if (!workflowEmbed.id && !workflowEmbed.pending && now() >= workflowEmbed.retryAt) {
-					workflowEmbed.pending = true;
-					task.spawn(async () => {
-						try {
-							const id = await embeds.CreateAsync({ html: workflowHtml, width: Math.max(240, width), height: layout.viewportHeight, backgroundColor: background });
-							if (stopped) embeds.Close(id);
-							else workflowEmbed.id = id;
-						} catch (_) {
-							workflowEmbed.retryAt = now() + 30000;
-						} finally {
-							workflowEmbed.pending = false;
-							if (!stopped) panel.Refresh();
-						}
-					});
-				}
-			}
-		}
-		return workflowFrame(s, layout.viewportHeight, workflowNative(promptView, layout.steps, hidden, layout, width, zh));
+	function workflowHeader(s, steps, calls) {
+		const count = steps.length ? steps.length + " " + t("workflow.steps") + " · " + calls.length + " " + t("workflow.calls") : null;
+		const timing = s.busy ? (turnTiming(s)?.text || t("turn.this")) : s.updated ? t("turn.last") + " · " + agoText(now() - s.updated) : null;
+		const right = count || timing ? ui.row({ gap: 8, align: "center" }, [
+			count ? txt(count, { size: 9, mono: true, tabular: true, color: "text-muted", noWrap: true }) : null,
+			timing ? txt(timing, { size: 9, mono: true, tabular: true, color: "text-muted", noWrap: true }) : null,
+		]) : null;
+		return section(t("workflow.title"), right);
 	}
 
 	function renderWorkflow(s, width) {
-		const zh = lang() === "zh";
 		const entry = workflowFor(s);
-		const { prompt, steps = [], calls = [] } = entry.value || {};
-		const timing = s.updated && !s.busy ? t("turn.last") + " · " + agoText(now() - s.updated) : s.busy ? t("turn.this") : null;
-		const callCount = calls.length
-			? txt(calls.length + " " + t("workflow.calls"), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })
-			: null;
-		const title = section(zh ? "任务工作流" : "Workflow", ui.row({ gap: 10, align: "center" }, [
-			callCount,
-			timing ? txt(timing, { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true }) : null,
-		]));
+		const steps = entry.value?.steps || [];
+		const calls = entry.value?.calls || [];
+		const title = workflowHeader(s, steps, calls);
 		if (entry.error || !entry.value || !steps.length) {
-			const message = entry.error ? (zh ? "暂时无法读取工具调用" : "Tool calls unavailable")
-				: entry.value ? (zh ? "本轮暂无工具调用" : "No tool calls this turn") : (zh ? "正在读取工具调用…" : "Loading tool calls…");
-			return ui.col({ w: "full", gap: 6 }, [
-				title,
-				workflowFrame(s, workflowMinHeight, ui.col({ w: "full", h: "full", justify: "center", align: "center" }, [
-					txt(message, { size: TYPE.body, color: "text-muted" }),
-				])),
-			]);
+			const message = entry.error ? t("workflow.unavailable") : entry.value ? t("workflow.noTools") : t("workflow.loading");
+			return ui.col({ w: "full", gap: 6 }, [title, workflowFrame(s, workflowCollapsedMin, ui.col({ w: "full", h: "full", align: "center", justify: "center" }, [
+				txt(message, { size: 11, color: "text-muted" }),
+			]))]);
 		}
-		const states = zh ? { streaming: "接收参数", running: "运行中", completed: "完成", error: "失败" }
-			: { streaming: "Receiving", running: "Running", completed: "Done", error: "Failed" };
 		const nowMs = now();
-		const visible = steps.slice(-workflowMaxSteps);
-		const hidden = steps.length - visible.length;
-		const rows = visible.map((step) => {
-			const status = workflowStepStatus(step.calls);
-			const stats = workflowStepStats(step, nowMs);
-			const token = Object.hasOwn(workflowColors, status) ? workflowColors[status] : "text-muted";
-			const active = s.busy && status === "running";
-			const callsForStep = step.calls.map((call) => {
-				const state = call.status || "pending";
-				const callToken = Object.hasOwn(workflowColors, state) ? workflowColors[state] : "text-muted";
-				return {
-					id: String(call.id),
-					name: call.name,
-					icon: call.icon,
-					status: state,
-					time: call.time,
-					primary: call.primary,
-					secondary: workflowCallSecondary(call, states, nowMs),
-					colorToken: callToken,
-					color: themeColor(callToken, workflowFallback[state] || workflowFallback.idle),
-					active: s.busy && (state === "running" || state === "streaming"),
-					error: call.error,
-					diff: call.diff,
-					title: [call.name, call.primary, call.error].filter(Boolean).join(" · "),
-				};
-			});
-			return {
-				id: String(step.id),
-				index: String(step.index || 0).padStart(2, "0"),
-				status: status,
-				colorToken: token,
-				color: themeColor(token, workflowFallback[status] || workflowFallback.idle),
-				active: active,
-				meta: stats.ms === null ? "—" : shortElapsed(stats.ms),
-				parallel: workflowMaxConcurrent(step.calls),
-				pulse: step.pulse,
-				calls: callsForStep,
-				title: [zh ? "步骤 " : "Step ", step.index, " · ", callsForStep.length + (zh ? " 个工具" : " tools"), stats.ms === null ? "" : " · " + shortElapsed(stats.ms)].join(""),
-			};
-		});
-		const promptView = {
-			label: zh ? "你" : "You",
-			text: prompt?.text ? workflowClip(oneLine(prompt.text), 150) : zh ? "本轮请求" : "This turn",
-			meta: steps.length + " " + (zh ? "步" : "steps") + (hidden ? " · " + hidden + " " + (zh ? "更早" : "earlier") : ""),
-			title: prompt?.text ? workflowClip(oneLine(prompt.text), 400) : "",
-			live: s.busy && rows.some((row) => row.active),
-		};
-		return ui.col({ w: "full", gap: 6 }, [
-			title,
-			workflowGraph(s, promptView, rows, hidden, zh, JSON.stringify([s.serverId, s.id, prompt?.id || steps[0]?.id]), entry.revision, width),
-		]);
+		const views = workflowStepViews(steps, s, nowMs);
+		const visible = views.slice(-workflowMaxSteps);
+		const hidden = views.length - visible.length;
+		const prompt = entry.value.prompt;
+		const promptId = String(prompt?.id || visible[0]?.id || "turn");
+		const current = visible.filter((step) => step.active).pop() || visible[visible.length - 1];
+		const recent = visible.filter((step) => step.id !== current.id).slice(-workflowMaxRecent).reverse();
+		const waiting = s.status === "waiting-permission" || s.status === "waiting-question";
+		const turnError = s.status === "error";
+		const lastError = views.filter((step) => step.error).pop()?.error || "";
+		let state;
+		if (waiting) {
+			state = { color: "status-warning", label: t("status." + s.status), active: false, hint: s.status === "waiting-question" ? t("workflow.waitQuestion") : t("workflow.waitPermission"), error: "" };
+		} else if (turnError || current.status === "error") {
+			state = { color: "status-danger", label: t("workflow.failed"), active: false, hint: "", error: current.error || lastError || t("workflow.turnFailed") };
+		} else if (s.busy) {
+			state = { color: "status-warning", label: t("workflow.running"), active: !!current.active, hint: "", error: "" };
+		} else {
+			state = { color: workflowColor(current.status), label: workflowStatusLabel(current.status), active: false, hint: "", error: current.error || "" };
+		}
+		const heroH = state.error ? workflowHeroErrorHeight : workflowHeroHeight;
+		const tickH = visible.length > 1 ? workflowTickHeight : 0;
+		const recentH = recent.length * workflowRecentHeight;
+		const noteH = hidden ? workflowNoteHeight : 0;
+		const blocks = 1 + (tickH ? 1 : 0) + (recentH ? 1 : 0) + (noteH ? 1 : 0);
+		const bodyH = 12 + heroH + tickH + recentH + noteH + (blocks - 1) * 6;
+		const collapsedH = Math.max(workflowCollapsedMin, workflowPromptHeight + 2 + bodyH + workflowToggleHeight);
+		const expanded = workflowIsExpanded(s, promptId);
+		const promptNode = workflowPrompt(s, prompt);
+		const body = expanded
+			? workflowExpanded(s, views, current.id, width)
+			: workflowCollapsed(s, visible, recent, hidden, current, state, bodyH, width);
+		const ruleTop = ui.box({ key: "hub-trace-prompt-rule", w: "full", h: 1, minH: 1, shrink: false, fill: "border-weak" });
+		const ruleBottom = ui.box({ key: "hub-trace-toggle-rule", w: "full", h: 1, minH: 1, shrink: false, fill: "border-weak" });
+		const frame = workflowFrame(s, expanded ? workflowExpandedHeight : collapsedH, ui.col({ w: "full", h: "full", gap: 0, clip: true }, [
+			promptNode,
+			ruleTop,
+			body,
+			ruleBottom,
+			workflowToggle(s, promptId, expanded),
+		]));
+		return ui.col({ w: "full", gap: 6 }, [title, frame]);
 	}
 
 	let footerContribution = null;
@@ -2631,14 +2813,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!stopped) await checkUpdate(false);
 	});
 
-	embeds?.Changed.Connect((id) => {
-		if (!stopped && id === workflowEmbed.id) panel.Refresh();
-	});
-	embeds?.Message?.Connect((id, event) => {
-		if (stopped || id !== workflowEmbed.id || event?.type !== "hub-workflow-rendered") return;
-		workflowEmbed.renderedScope = event.scope;
-		panel.Refresh();
-	});
 	theme?.Changed?.Connect(() => panel.Refresh());
 	app?.ReducedMotionChanged.Connect(() => panel.Refresh());
 
@@ -2648,6 +2822,5 @@ module.exports = plugin.defineWindow((ctx) => {
 		powerLock = null;
 		try { if (diffDoc) diffDoc.Close(); } catch (_) {}
 		diffDoc = null;
-		if (workflowEmbed.id) embeds.Close(workflowEmbed.id);
 	});
 });

@@ -1,6 +1,6 @@
 # OpenCode Hub
 
-A slim status bar, a side panel and a few quiet extras for [OpenCode (Rune)](https://opencode.ai), showing the routed session at a glance: status, model, context, cost, turn time, child agents, every request you have sent, the current turn’s tool calls, uncommitted changes, the todo list and what each turn cost.
+A slim status bar, a side panel and a few quiet extras for [OpenCode (Rune)](https://opencode.ai), showing the routed session at a glance: status, model, context, cost, turn time, child agents, every request you have sent, a live trace of the current turn, uncommitted changes, the todo list and what each turn cost.
 
 One window plugin, four surfaces, one snapshot — the bar, the panel, the assistant footer and the title chip always show the same numbers.
 
@@ -10,13 +10,13 @@ One window plugin, four surfaces, one snapshot — the bar, the panel, the assis
 - **Side panel** — per-session tab that follows the routed session:
   - a fixed header with status, model, title, working directory, the context gauge and the turn clock; the new-version badge sits here too
   - **Last step** — a quiet three-part bar for cache, fresh input and output, with percentages
-  - **Workflow** — the current turn as a rail of steps, one band per assistant message; tool chips carry their meaningful argument (file name, command, search pattern or URL), parallel calls sit side by side, and failures and diffs are inline. Idle shows the last turn’s elapsed time.
+  - **Workflow** — the current turn as a live trace: the current step gets the only bright card, the latest steps sit on a compact tick strip, the three most recent steps stay readable inline, and earlier steps fold into a quiet count. **Open whole turn** expands every step on a thin spine, with parallel calls, failures and diffs inline. Idle shows the last turn’s elapsed time.
   - child sessions (agents), at most three rows plus a count
   - **Changes** — the first five files added, modified, deleted or renamed, with fixed `+` / `−` columns; the list scrolls inside its own section when there are more, while its header and **Show all** stay put. Click a row or the header to open the diff viewer
   - **Todos** — the latest todo list of the turn, with a done/total progress line; the whole list scrolls inside its section, and completed items stay faint
   - turns directory — the latest requests, newest first, in its own scroll area. The panel itself never scrolls, so the workflow, changes and directory heading stay put while you move through the list; each row carries a receipt (`↳ 4 tools · 18.2k tok · 43s`); click a request to jump back to it, and the active one gets a 2 px rail and a block cursor
 - **Assistant footer** — the same receipt under every assistant message: tool count, tokens and wall time for that turn.
-- **Workflow canvas** — the current turn as a step rail: the prompt at the top, then one band per assistant message, connected down a thin rail. Each band holds its tool calls as chips — a file’s basename, a command’s first line, a search pattern, a URL, or the nested calls of an `execute` — with status, duration and `+a −r` when the call changed files; calls that overlap in time sit side by side, and a failed call shows its error in place of the duration. Only the newest eight steps are drawn, with a quiet “+N earlier steps” note. The canvas height follows the rail (132–360 px), and the ghost Fit button (or a double-click on empty canvas) recentres it. Drag to pan, pinch or Ctrl-scroll to zoom. A running step carries a moving packet; completed edges are dashed; idle dims the whole canvas to 82% and says how long ago the last turn ran.
+- **Workflow trace** — the current turn, read from the local session API and drawn natively. The prompt is the anchor; the current step is the one bright card (2 px status rail, command, duration, progress while it runs); the latest steps sit on a tick strip, then three recent steps inline, then a quiet “+N earlier steps” line. `Open whole turn` swaps that for a spine of every step: index, verb, target, status, duration, parallel calls, failures and `+a −r` diffs. The trace grows with its content (156–360 px) and scrolls inside its own frame when expanded, pinned to the current step; there is no canvas, no pan or zoom, and no React Flow. Busy, idle, failed and waiting-for-permission states each have their own label.
 - **Title chip** — while the routed session is busy, the title bar shows its context percentage and token rate; click it to open the panel.
 - **Bilingual UI** — 中文 / English, follows the app language by default.
 - **Feedback** — a notification when a turn finishes while the window is in the background, a two-tone chime synthesised in the plugin (no audio asset), and a keep-awake lock while the session is busy. Each has its own switch.
@@ -27,8 +27,7 @@ One window plugin, four surfaces, one snapshot — the bar, the panel, the assis
 ## Requirements
 
 - OpenCode (Rune) desktop with plugin contract **1.15** or newer.
-- No build step for the shipped plugin: `workflow-bundle.js` is prebuilt and self-contained.
-- Optional rebuild of the workflow canvas: Bun and `bun install && bun run build` inside `workflow/`.
+- No build step: the plugin is a single native `init.js`.
 
 ## Install
 
@@ -51,7 +50,7 @@ git clone https://gitcode.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode
 | Linux | `~/.local/share/rune-opencode/plugins/opencode-hub` |
 | Windows | `%APPDATA%\rune-opencode\plugins\opencode-hub` |
 
-`install.sh` copies `init.js`, `plugin.toml`, `workflow-bundle.js`, `WORKFLOW-LICENSES.txt` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or `workflow/`. Pass the platform path as the first argument on Linux or macOS; on Windows copy those five entries by hand.
+`install.sh` copies `init.js`, `plugin.toml` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or the docs. Pass the platform path as the first argument on Linux or macOS; on Windows copy those three entries by hand.
 
 No clone? Install the published package instead — `npm pack opencode-rune-hub`, `tar -xzf opencode-rune-hub-<version>.tgz`, then `./package/install.sh`. Pass a target as the first argument to install somewhere else.
 
@@ -59,7 +58,7 @@ From a clone you can also install straight from the registry: `~/Develop/opencod
 
 Then reload: **Settings › Extensions › Plugins › Reload**, or restart Rune.
 
-Folder plugins are trusted by content hash; edit `init.js` and reload to pick up changes. A replaced `workflow-bundle.js` needs a full restart: the window half keeps the bundle it loaded first, so a plugin reload still draws the old canvas.
+Folder plugins are trusted by content hash; edit `init.js` and reload to pick up changes. The trace is native, so no part of it needs a full restart.
 
 ## Settings
 
@@ -99,7 +98,7 @@ Each upgrade rewrites files, and Rune trusts folder plugins by content hash: aft
 - **Changes** come from the host's Diff service (`Summary` and `Files`), scoped to the routed session; when the session reports a custom source, the viewer opens the git source instead. The dialog uses the host's own `ui.diffView`, so the file tree, modes and rendering are Rune's.
 - **Todos** are read from the todo tool call in the latest turn. Rune exposes no separate task store, so a list written outside that tool will not appear.
 - **Receipts** aggregate assistant messages by `parentID`: tool count, token usage and wall time of that turn. Turns with no assistant message yet show none.
-- **Workflow** shows the current turn’s tool calls, read from the local session API. Each assistant message is one step; calls inside it share that band and overlap in time. It is a turn timeline, not a dependency graph, because Rune does not expose tool parentage. Durations are tool start → completion. Only the newest eight steps are drawn; older ones fold into a “+N earlier steps” note. If the embedded canvas is unavailable, the same rail is drawn natively as a scrollable banded log. A change to `workflow-bundle.js` needs a full Rune restart; native changes only need a plugin reload.
+- **Workflow** shows the current turn’s tool calls, read from the local session API. Each assistant message is one step; calls inside it may overlap in time. It is a turn timeline, not a dependency graph, because Rune does not expose tool parentage. Durations are tool start → completion. The collapsed trace keeps the newest eight steps and folds older ones into “+N earlier steps”; **Open whole turn** renders every step and stays pinned to the current one. Everything is native UI, so a plugin reload is enough.
   - **Turns** lists the latest requests of the routed session, newest first (up to 30), each in the directory’s own scroll area. Clicking one jumps to that request; the active rail covers recent requests in the loaded window, older ones only while their prompt is active.
 - Rate limits are not shown because the Rune plugin API does not expose them.
 - Tested on macOS with the Rune desktop app (contract 1.15). Windows and Linux should work but are untested.
@@ -112,17 +111,15 @@ Each upgrade rewrites files, and Rune trusts folder plugins by content hash: aft
 # 1. bump "version" in plugin.toml
 npm run version:sync   # writes package.json + init.js
 npm run version:check  # exits 1 if the three disagree
-# 2. publish (prepack rebuilds workflow-bundle.js and re-checks versions)
+# 2. publish (prepack re-checks the three version values)
 npm publish --registry https://registry.npmjs.org --access public
 ```
-
-`prepack` needs Bun because it rebuilds the workflow canvas; the tarball therefore always ships a bundle built from the same sources that were published.
 
 `origin` carries two push URLs (GitHub over HTTPS, GitCode over SSH), so a single `git push origin main --tags` updates both Git links in one step.
 
 ## Acknowledgements
 
-Ideas and UI conventions were inspired by these projects; this is an independent implementation and no source files were vendored. The workflow canvas is built with [React](https://react.dev) and [React Flow](https://github.com/xyflow/xyflow), whose MIT notices ship in `WORKFLOW-LICENSES.txt`.
+Ideas and UI conventions were inspired by these projects; this is an independent implementation and no source files were vendored.
 
 - [claude-hud](https://github.com/jarrodwatts/claude-hud) — always-on status line with model, context and cost.
 - [dsh-better-sidebar](https://github.com/omdsh-dev/dsh-better-sidebar) — sidebar workbench layout.

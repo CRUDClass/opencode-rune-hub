@@ -83,6 +83,9 @@ const session = {
 	usage: { input: 10_000, output: 4_000, reasoning: 1_000 },
 };
 const child = Object.assign({}, session, { id: "ses_kid", title: "Child", parentId: "ses_1", busy: false, status: "idle" });
+const idleSession = Object.assign({}, session, { id: "ses_idle", title: "Idle session", busy: false, status: "idle", updated: now - 5000 });
+const errorSession = Object.assign({}, session, { id: "ses_error", title: "Error session", busy: false, status: "error", updated: now - 7000 });
+const waitSession = Object.assign({}, session, { id: "ses_wait", title: "Wait session", busy: true, status: "waiting-permission", updated: now - 3000 });
 
 const workflowRows = [
 	{
@@ -95,7 +98,7 @@ const workflowRows = [
 				{ content: "Mirror todos", status: "in_progress" },
 				{ content: "Write harness", status: "pending" },
 			] } }, time: { ran: t0 + 3100, completed: t0 + 3200 } },
-			{ type: "tool", name: "execute", state: { status: "running", input: { command: "sleep 20" } }, time: { ran: now - 200 } },
+			{ type: "tool", name: "execute", state: { status: "running", input: { command: "sleep 20" } }, time: { ran: t0 + 3150 } },
 		],
 	},
 	{
@@ -103,8 +106,8 @@ const workflowRows = [
 		type: "assistant",
 		time: { created: t0 + 2000 },
 		content: [
-			{ type: "tool", name: "edit", state: { status: "completed", input: { filePath: "/tmp/project/workflow/panel.jsx" }, metadata: { files: [{ path: "workflow/panel.jsx", additions: 8, deletions: 6 }] } }, time: { ran: t0 + 2100, completed: t0 + 2200 } },
-			{ type: "tool", name: "grep", state: { status: "error", input: { pattern: "workflowTop" }, error: { message: "No files matched" } }, time: { ran: t0 + 2050, completed: t0 + 2150 } },
+			{ type: "tool", name: "edit", state: { status: "completed", input: { filePath: "/tmp/project/src/panel.jsx" }, metadata: { files: [{ path: "src/panel.jsx", additions: 8, deletions: 6 }] } }, time: { ran: t0 + 2100, completed: t0 + 2200 } },
+			{ type: "tool", name: "grep", state: { status: "error", input: { pattern: "trace" }, error: { message: "No files matched" } }, time: { ran: t0 + 2050, completed: t0 + 2150 } },
 		],
 	},
 	{
@@ -118,6 +121,38 @@ const workflowRows = [
 	},
 	{ id: "msg_u1", type: "user", text: "first request", time: { created: t0 } },
 ];
+
+const idleRows = [
+	{ id: "msg_i2", type: "assistant", time: { created: t0 + 2000 }, content: [
+		{ type: "tool", name: "edit", state: { status: "completed", input: { filePath: "/tmp/project/README.md" } }, time: { ran: t0 + 2100, completed: t0 + 2400 } },
+	] },
+	{ id: "msg_i1", type: "assistant", time: { created: t0 + 1000 }, content: [
+		{ type: "tool", name: "read", state: { status: "completed", input: { filePath: "/tmp/project/init.js" } }, time: { ran: t0 + 1100, completed: t0 + 1400 } },
+	] },
+	{ id: "msg_iu", type: "user", text: "idle request", time: { created: t0 } },
+];
+
+const errorRows = [
+	{ id: "msg_e2", type: "assistant", time: { created: t0 + 2000 }, content: [
+		{ type: "tool", name: "execute", state: { status: "error", input: { command: "npm test" }, error: { message: "Command failed: exit 1" } }, time: { ran: t0 + 2100, completed: t0 + 2600 } },
+	] },
+	{ id: "msg_e1", type: "assistant", time: { created: t0 + 1000 }, content: [
+		{ type: "tool", name: "read", state: { status: "completed", input: { filePath: "/tmp/project/init.js" } }, time: { ran: t0 + 1100, completed: t0 + 1400 } },
+	] },
+	{ id: "msg_eu", type: "user", text: "broken request", time: { created: t0 } },
+];
+
+const waitRows = [
+	{ id: "msg_p2", type: "assistant", time: { created: t0 + 2000 }, content: [
+		{ type: "tool", name: "bash", state: { status: "pending", input: { command: "rm -rf build" } }, time: { created: t0 + 2100 } },
+	] },
+	{ id: "msg_p1", type: "assistant", time: { created: t0 + 1000 }, content: [
+		{ type: "tool", name: "read", state: { status: "completed", input: { filePath: "/tmp/project/init.js" } }, time: { ran: t0 + 1100, completed: t0 + 1400 } },
+	] },
+	{ id: "msg_pu", type: "user", text: "permission request", time: { created: t0 } },
+];
+
+const workflowBySession = { ses_idle: idleRows, ses_error: errorRows, ses_wait: waitRows };
 
 const assistantRows = [
 	{
@@ -144,7 +179,7 @@ const userRows = [
 
 const diffFiles = [
 	{ path: "init.js", status: "modified", added: 40, removed: 2 },
-	{ path: "workflow/panel.jsx", status: "modified", added: 8, removed: 6 },
+	{ path: "src/panel.jsx", status: "modified", added: 8, removed: 6 },
 ];
 const diffSummary = { status: "ready", source: "git", files: 2, added: 48, removed: 8, dirty: true };
 const diffDoc = {
@@ -163,7 +198,7 @@ const services = {
 		Changed: signal(),
 		RoutedChanged: signal(),
 		Routed: () => routed,
-		Get: (id) => (id === "ses_kid" ? child : session),
+		Get: (id) => ({ ses_kid: child, ses_idle: idleSession, ses_error: errorSession, ses_wait: waitSession }[id] || session),
 		List: () => [session, child],
 	},
 	Models: { Get: () => ({ modelName: "deepseek-v4", contextLimit: 100_000 }) },
@@ -188,10 +223,12 @@ const services = {
 		RequestAsync: async (method, url) => {
 			if (url.includes("type=assistant")) return { ok: true, json: { data: assistantRows } };
 			if (url.includes("type=user")) return { ok: true, json: { data: userRows, cursor: null } };
+			const match = url.match(/\/api\/session\/([^/]+)\/message/);
+			const rows = match && workflowBySession[decodeURIComponent(match[1])] ? workflowBySession[decodeURIComponent(match[1])] : workflowRows;
 			return {
 				ok: true,
 				json: {
-					data: workflowRows,
+					data: rows,
 					cursor: null,
 				},
 			};
@@ -274,7 +311,6 @@ const pluginStub = { defineWindow: (fn) => { windowFactory = fn; return { plugin
 const requireStub = (name) => {
 	if (name === "@opencode/plugin") return pluginStub;
 	if (name === "@opencode/ui") return ui;
-	if (name === "./workflow-bundle.js") return null;
 	throw new Error("unexpected require: " + name);
 };
 const mod = { exports: {} };
@@ -310,22 +346,48 @@ async function settle(rounds) {
 	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
 	check("panel renders", !!panel);
 	check("panel shows workflow", texts(panel).includes("Workflow") || texts(panel).includes("任务工作流"), texts(panel));
-	const workflowSteps = [];
-	const workflowChips = [];
+	const workflowTicks = [];
 	let workflowPrompt = null;
+	let workflowToggle = null;
 	walk(panel, (node) => {
 		const key = String(node.props?.key || "");
-		if (key.indexOf("hub-workflow-step-") === 0) workflowSteps.push(node);
-		if (key.indexOf("hub-workflow-call-") === 0) workflowChips.push(node);
+		if (key.indexOf("hub-trace-tick-") === 0) workflowTicks.push(node);
 		if (key === "hub-workflow-prompt") workflowPrompt = node;
+		if (key === "hub-trace-toggle") workflowToggle = node;
 	});
-	check("workflow groups tools by assistant message", workflowSteps.length === 3, String(workflowSteps.length));
+	check("workflow groups tools by assistant message", workflowTicks.length === 3, String(workflowTicks.length));
 	check("workflow anchors the current prompt", !!workflowPrompt && texts(workflowPrompt).includes("first request"), workflowPrompt && texts(workflowPrompt));
 	check("workflow labels calls by their target", texts(panel).includes("init.js") && texts(panel).includes("npm test") && texts(panel).includes("panel.jsx"), texts(panel));
-	check("workflow shows parallel calls", texts(panel).includes("∥"), texts(panel));
-	check("workflow surfaces tool errors", texts(panel).includes("No files matched") && texts(panel).includes("Failed"), texts(panel));
+	check("workflow shows parallel calls", texts(panel).includes("parallel 2"), texts(panel));
+	check("workflow surfaces tool errors", texts(panel).includes("No files matched"), texts(panel));
 	check("workflow surfaces file diffs", texts(panel).includes("+8") && texts(panel).includes("−6"), texts(panel));
-	check("workflow keeps every call", workflowChips.length === 6, String(workflowChips.length));
+	check("workflow keeps every call in the header", texts(panel).includes("6 calls"), texts(panel));
+	check("workflow can open the whole turn", !!workflowToggle && typeof workflowToggle.props.onPress === "function");
+	workflowToggle.props.onPress();
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	const expandedSteps = [];
+	let expandedScroll = null;
+	walk(panel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key.indexOf("hub-trace-step-") === 0) expandedSteps.push(node);
+		if (key === "hub-trace-expanded-scroll") expandedScroll = node;
+	});
+	check("workflow expands every step", expandedSteps.length === 3, String(expandedSteps.length));
+	check("expanded workflow keeps the current step in view", !!expandedScroll && expandedScroll.props.stickBottom === true);
+	check("expanded workflow keeps every call", texts(panel).includes("todowrite") && texts(panel).includes("execute") && texts(panel).includes("grep"), texts(panel));
+	panelSpec.render(null, { sessionId: "ses_idle", width: 320 });
+	panelSpec.render(null, { sessionId: "ses_error", width: 320 });
+	panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
+	await settle(8);
+	const idlePanel = panelSpec.render(null, { sessionId: "ses_idle", width: 320 });
+	check("idle workflow shows the finished turn", texts(idlePanel).includes("idle request") && texts(idlePanel).includes("Done"), texts(idlePanel));
+	check("idle workflow does not claim to be running", !texts(idlePanel).includes("Running"), texts(idlePanel));
+	const errorPanel = panelSpec.render(null, { sessionId: "ses_error", width: 320 });
+	check("failed turn names the failure", texts(errorPanel).includes("broken request") && texts(errorPanel).includes("Failed"), texts(errorPanel));
+	check("failed turn keeps the tool error", texts(errorPanel).includes("Command failed: exit 1"), texts(errorPanel));
+	const waitPanel = panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
+	check("waiting turn asks for permission", texts(waitPanel).includes("permission request") && texts(waitPanel).includes("Waiting for permission"), texts(waitPanel));
+	check("waiting turn is not drawn as running", !texts(waitPanel).includes("Running"), texts(waitPanel));
 	check("panel shows context make-up", texts(panel).includes("last step") && texts(panel).includes("Cache"), texts(panel));
 	check("panel shows turn timing", texts(panel).includes("this turn"), texts(panel));
 	check("panel shows todos", texts(panel).includes("Todos"), texts(panel));

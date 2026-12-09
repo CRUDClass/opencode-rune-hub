@@ -3,8 +3,7 @@
 #
 # Only the files below are published; everything else in the target directory is removed,
 # so an installed plugin is always exactly what this checkout (or the npm tarball)
-# produces - a git clone keeps .git, workflow/ and the docs, which the plugin never reads.
-# The canonical notices file travels with the bundle it describes.
+# produces - a git clone keeps .git and the docs, which the plugin never reads.
 #
 #   ./install.sh                 # this checkout
 #   ./install.sh /path/to/dir    # this checkout, elsewhere
@@ -20,7 +19,7 @@ if [ "${1:-}" = "--npm" ]; then
 fi
 
 target=${1:-"$HOME/Library/Application Support/rune-opencode/plugins/opencode-hub"}
-payload="init.js plugin.toml workflow-bundle.js WORKFLOW-LICENSES.txt icons"
+payload="init.js plugin.toml icons"
 
 case "$target" in
   */opencode-hub) ;;
@@ -51,5 +50,5 @@ version=$(awk -F'"' '/^version = /{print $2; exit}' "$target/plugin.toml")
 echo "installed $target"
 echo "  $mode${version:+ - version $version}"
 for item in $payload; do echo "  $item"; done
-md5 -q "$target/init.js" "$target/workflow-bundle.js" 2>/dev/null || md5sum "$target/init.js" "$target/workflow-bundle.js"
+md5 -q "$target/init.js" 2>/dev/null || md5sum "$target/init.js"
 echo "reload in Settings › Extensions › Plugins; a changed content hash asks for trust again"

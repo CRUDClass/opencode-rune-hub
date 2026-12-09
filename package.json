@@ -1,7 +1,7 @@
 {
   "name": "opencode-rune-hub",
-  "version": "0.5.1",
-  "description": "The routed session at a glance: status, model, context, cost, agents, changes, todos and turn receipts — bar, panel, footer and title chip.",
+  "version": "0.6.0",
+  "description": "The routed session at a glance: status, model, context, cost, agents, changes, todos, turn receipts and a live turn trace — bar, panel, footer and title chip.",
   "license": "MIT",
   "author": "CRUDClass",
   "repository": {
@@ -24,18 +24,15 @@
   "files": [
     "init.js",
     "plugin.toml",
-    "workflow-bundle.js",
-    "WORKFLOW-LICENSES.txt",
     "icons/",
     "install.sh",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "build": "cd workflow && bun run build",
     "version:check": "node scripts/version-check.js",
     "version:sync": "node scripts/version-check.js --sync",
-    "prepack": "node scripts/version-check.js && cd workflow && bun run build"
+    "prepack": "node scripts/version-check.js"
   },
   "engines": {
     "node": ">=18"
