@@ -93,9 +93,9 @@ function WorkflowCanvas() {
   // the five-second refresh: re-centring on every data tick would read as a twitch.
   useEffect(() => {
     if (!graph || !nodesReady) return;
-    const hold = setTimeout(() => fit(graph.reduced ? 0 : 220), 60);
+    const hold = setTimeout(() => fit(graph.reduced ? 0 : 220), 140);
     return () => clearTimeout(hold);
-  }, [fit, nodesReady, graph?.scope, graph?.layout?.columns, graph?.layout?.contentHeight, graph?.layout?.viewportHeight, graph?.reduced]);
+  }, [fit, nodesReady, graph?.scope, graph?.rows?.length, graph?.layout?.columns, graph?.layout?.contentHeight, graph?.layout?.viewportHeight, graph?.reduced]);
 
   useEffect(() => {
     const el = wrap.current;

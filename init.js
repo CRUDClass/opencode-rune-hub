@@ -146,6 +146,8 @@ const STR = {
 		"turn.this": "this turn",
 		"turn.last": "last turn",
 		"changes.all": "Show all",
+		"workflow.calls": "calls",
+		"recent.unit": "turns",
 		"agents.more": "more",
 	},
 	zh: {
@@ -259,6 +261,8 @@ const STR = {
 		"turn.this": "本轮",
 		"turn.last": "上一轮",
 		"changes.all": "展开全部",
+		"workflow.calls": "次调用",
+		"recent.unit": "轮",
 		"agents.more": "个更多",
 	},
 };
@@ -365,6 +369,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		const scale = Number(conf().fontScale) || 1;
 		return Math.round(n * scale);
 	}
+
+	// Three steps are enough for an instrument: metadata, body, masthead.
+	// Hierarchy comes from weight and colour, not from a ladder of near-identical sizes.
+	const TYPE = { meta: 10, body: 11, title: 16 };
 
 	function txt(value, props) {
 		const p = props || {};
@@ -724,10 +732,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		return ui.box({ key: key || "hub-div", w: 1, h: 12, shrink: false, fill: "border-weak" });
 	}
 
-	// A section opens with a 9px label, a hairline and an optional right-hand figure.
+	// A section opens with a readable heading, a hairline and an optional right-hand figure.
 	function section(title, right) {
 		return ui.row({ w: "full", gap: 8, align: "center" }, [
-			txt(title, { size: 9, tracking: 1, color: "text-weak", noWrap: true }),
+			txt(title, { size: TYPE.body, weight: "medium", tracking: 0.2, color: "text-strong", noWrap: true }),
 			ui.box({ key: "hub-section-rule-" + String(title), h: 1, grow: 1, shrink: true, minW: 10, fill: "border-weak" }),
 			right || null,
 		]);
@@ -925,8 +933,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (r.ms) bits.push(elapsedText(r.ms));
 		if (!bits.length) return null;
 		return ui.row({ key: "hub-receipt-" + props.messageId, w: "full", gap: 6, align: "center", py: 1, enter: anim("fade slide-up"), exit: anim("fade") }, [
-			txt("↳", { size: 9, color: "text-faint", noWrap: true }),
-			txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, noWrap: true }),
+			txt("↳", { size: TYPE.meta, color: "text-faint", noWrap: true }),
+			txt(bits.join(" · "), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", truncate: true, noWrap: true }),
 		]);
 	}
 
@@ -1056,10 +1064,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	function renderEmpty() {
 		return ui.col({ w: "full", h: "full", pad: 16, gap: 8, align: "center", justify: "center" }, [
-			txt(t("empty.title"), { size: 12, weight: "medium", color: "text-weak" }),
+			txt(t("empty.title"), { size: TYPE.body, weight: "medium", color: "text-muted" }),
 			txt(t("empty.body"), {
-				size: 10,
-				color: "text-faint",
+				size: TYPE.meta,
+				color: "text-muted",
 				textAlign: "center",
 			}),
 		]);
@@ -1099,7 +1107,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				minW: 0,
 			}),
 			divider("hub-div-model"),
-			txt(t("context"), { size: 9, color: "text-weak", noWrap: true }),
+			txt(t("context"), { size: TYPE.meta, color: "text-weak", noWrap: true }),
 			metric(pct === null ? 0 : pct, pct === null ? "—" : Math.round(pct) + "%", {
 				minW: 30,
 				color: color,
@@ -1128,7 +1136,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			]));
 		}
 		parts.push(ui.spacer());
-		if (timing) parts.push(metric(timing.value, timing.text, { minW: 82, w: 82, color: "text-faint", size: 9 }));
+		if (timing) parts.push(metric(timing.value, timing.text, { minW: 82, w: 82, color: "text-muted", size: TYPE.meta }));
 		return ui.row({ w: "full", h: 26, px: 12, gap: 8, align: "center", clip: true }, parts);
 	}
 
@@ -1314,10 +1322,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		return entry;
 	}
 
-	// Viewport heights: a single row is a caption, every extra level adds 64, and the
-	// canvas never grows past 240 so it cannot push the directory off the panel.
+	// Viewport heights: the frame follows the content plus a small breathing edge. The
+	// old 240 cap forced three rows through a two-row window; the canvas now gets its height.
 	const workflowMinHeight = 168;
-	const workflowMaxHeight = 240;
+	const workflowMaxHeight = 304;
 	const workflowTop = 96;
 	const workflowStep = 64;
 	const workflowNodeWidth = 120;
@@ -1346,7 +1354,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	function workflowViewportHeight(levels) {
-		return Math.min(workflowMaxHeight, workflowMinHeight + (levels - 1) * workflowStep);
+		return Math.min(workflowMaxHeight, Math.max(workflowMinHeight, workflowContentHeight(levels) + 8));
 	}
 
 	function workflowGeometry(rows, width, fill, height, accent) {
@@ -1488,11 +1496,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			ui.box({ w: width, minW: width, h: contentHeight, shrink: false }, [
 				workflowImage.id ? ui.image({ image: workflowImage.id, w: width, h: contentHeight }) : null,
 				ui.row({ w: width, justify: "center", pin: { left: 0, top: 29 } }, [
-					txt(rootLabel, { color: "text-muted", size: 9 }),
+					txt(rootLabel, { color: "text-muted", size: TYPE.meta }),
 				]),
 				...entries.map((row) => ui.col({ w: row.w || workflowNodeWidth, pin: { left: row.left, top: row.top + 24 }, px: 4, align: "center", gap: 2 }, [
-					txt(row.name, { size: 10, truncate: true, w: "full", textAlign: "center" }),
-					txt(row.detail, { size: 9, color: row.colorToken || "text-faint", noWrap: true }),
+					txt(row.name, { size: TYPE.body, truncate: true, w: "full", textAlign: "center" }),
+					txt(row.detail, { size: TYPE.meta, color: row.colorToken || "text-muted", noWrap: true }),
 				])),
 			]),
 		]);
@@ -1504,14 +1512,20 @@ module.exports = plugin.defineWindow((ctx) => {
 		const entry = workflowFor(s);
 		const { prompt, calls = [] } = entry.value || {};
 		const timing = s.updated && !s.busy ? t("turn.last") + " · " + agoText(now() - s.updated) : s.busy ? t("turn.this") : null;
-		const title = section(zh ? "任务工作流" : "Workflow", timing ? txt(timing, { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }) : null);
+		const callCount = calls.length
+			? txt(calls.length + " " + t("workflow.calls"), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })
+			: null;
+		const title = section(zh ? "任务工作流" : "Workflow", ui.row({ gap: 10, align: "center" }, [
+			callCount,
+			timing ? txt(timing, { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true }) : null,
+		]));
 		if (entry.error || !entry.value || !calls.length) {
 			const message = entry.error ? (zh ? "暂时无法读取工具调用" : "Tool calls unavailable")
 				: entry.value ? (zh ? "本轮暂无工具调用" : "No tool calls this turn") : (zh ? "正在读取工具调用…" : "Loading tool calls…");
 			return ui.col({ w: "full", gap: 6 }, [
 				title,
 				workflowFrame(s, workflowMinHeight, ui.col({ w: "full", h: "full", justify: "center", align: "center" }, [
-					txt(message, { size: 10, color: "text-faint" }),
+					txt(message, { size: TYPE.body, color: "text-muted" }),
 				])),
 			]);
 		}
@@ -1555,17 +1569,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		const rows = todos.slice(0, 8).map((item, index) =>
 			ui.row({ key: "hub-todo-" + index, w: "full", gap: 6, align: "center" }, [
 				ui.box({ w: 7, h: 7, radius: 2, shrink: false, fill: item.status === "completed" ? "status-success" : item.status === "in_progress" ? "status-warning" : "surface-3" }),
-				txt(item.content, { size: 10, color: item.status === "completed" ? "text-faint" : "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
-				item.status === "in_progress" ? txt("›", { size: 9, color: "status-warning", noWrap: true }) : null,
+				txt(item.content, { size: TYPE.body, color: item.status === "completed" ? "text-faint" : "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
+				item.status === "in_progress" ? txt("›", { size: TYPE.meta, color: "status-warning", noWrap: true }) : null,
 			]),
 		);
 		return ui.col({ key: "hub-todos", w: "full", gap: 5, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
-			section(t("todos.title"), txt(done + "/" + todos.length, { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+			section(t("todos.title"), txt(done + "/" + todos.length, { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 			ui.box({ key: "hub-todo-progress", w: "full", h: 2, minH: 2, radius: 1, fill: "surface-3", clip: true }, [
 				done > 0 ? ui.box({ key: "hub-todo-progress-fill", w: Math.max(1, filled), h: 2, fill: "status-success", pin: { left: 0, top: 0 } }) : null,
 			]),
 			...rows,
-			todos.length > 8 ? txt(moreText(todos.length - 8), { size: 9, color: "text-faint" }) : null,
+			todos.length > 8 ? txt(moreText(todos.length - 8), { size: TYPE.meta, color: "text-muted" }) : null,
 		]);
 	}
 
@@ -1573,26 +1587,26 @@ module.exports = plugin.defineWindow((ctx) => {
 		const chg = changesOf(s);
 		if (!chg) return null;
 		const rows = chg.files.slice(0, 5).map((file) =>
-			ui.row({ key: "hub-change-" + file.path, w: "full", gap: 6, align: "center", px: 5, py: 3, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, file.path) }, [
-				txt(fileLetter(file.status), { size: 9, mono: true, weight: "medium", color: fileColor(file.status), w: 10, noWrap: true }),
-				txt(file.path, { size: 10, mono: true, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
-				txt("+" + (file.added || 0), { size: 9, mono: true, tabular: true, color: "status-success", noWrap: true, w: 44, textAlign: "end" }),
-				txt("−" + (file.removed || 0), { size: 9, mono: true, tabular: true, color: "status-danger", noWrap: true, w: 44, textAlign: "end" }),
+			ui.row({ key: "hub-change-" + file.path, w: "full", gap: 8, align: "center", px: 0, py: 4, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, file.path) }, [
+				txt(fileLetter(file.status), { size: TYPE.meta, mono: true, weight: "medium", color: fileColor(file.status), w: 12, noWrap: true }),
+				txt(file.path, { size: TYPE.body, mono: true, color: "text-weak", truncate: true, grow: 1, shrink: true, minW: 0 }),
+				txt("+" + (file.added || 0), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true, w: 44, textAlign: "end" }),
+				txt("−" + (file.removed || 0), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true, w: 44, textAlign: "end" }),
 			]),
 		);
 		const head = ui.box({ key: "hub-changes-head", w: "full", hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
-			section(t("changes.title"), ui.row({ gap: 6, align: "center" }, [
-				txt("+" + (chg.summary.added || 0), { size: 9, mono: true, tabular: true, color: "status-success", noWrap: true }),
-				txt("−" + (chg.summary.removed || 0), { size: 9, mono: true, tabular: true, color: "status-danger", noWrap: true }),
-				txt("↗", { size: 9, color: "text-faint", noWrap: true }),
+			section(t("changes.title"), ui.row({ gap: 8, align: "center" }, [
+				txt("+" + (chg.summary.added || 0), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true }),
+				txt("−" + (chg.summary.removed || 0), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true }),
+				txt("↗", { size: TYPE.meta, color: "text-faint", noWrap: true }),
 			])),
 		]);
-		return ui.col({ key: "hub-changes", w: "full", gap: 3, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+		return ui.col({ key: "hub-changes", w: "full", gap: 2, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
 			head,
 			...rows,
 			chg.files.length > 5
-				? ui.row({ key: "hub-changes-all", w: "full", justify: "start", px: 5, py: 3, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
-					txt(t("changes.all"), { size: 9, color: "text-faint", noWrap: true }),
+				? ui.row({ key: "hub-changes-all", w: "full", justify: "start", px: 0, py: 4, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
+					txt(t("changes.all"), { size: TYPE.meta, color: "text-muted", noWrap: true }),
 				])
 				: null,
 		]);
@@ -1636,7 +1650,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const data = (props && props.data) || {};
 		if (!doc) {
 			return ui.col({ w: "full", h: "full", pad: 16, align: "center", justify: "center", gap: 6 }, [
-				txt(t("changes.failed"), { size: 11, color: "text-faint" }),
+				txt(t("changes.failed"), { size: TYPE.body, color: "text-muted" }),
 			]);
 		}
 		let totals = {};
@@ -1647,16 +1661,16 @@ module.exports = plugin.defineWindow((ctx) => {
 		const loading = status === "loading";
 		const empty = !failed && !loading && (totals.files || 0) === 0;
 		const body = loading
-			? txt(t("changes.loading"), { size: 11, color: "text-faint" })
+			? txt(t("changes.loading"), { size: TYPE.body, color: "text-muted" })
 			: empty || failed
-				? txt(t(failed ? "changes.failed" : "changes.none"), { size: 11, color: "text-faint" })
+				? txt(t(failed ? "changes.failed" : "changes.none"), { size: TYPE.body, color: "text-muted" })
 				: ui.diffView({ key: "hub-diff-view", diff: doc, mode: "unified", file: data.path || undefined, w: "full", h: "full", grow: 1, minH: 320 });
 		return ui.col({ w: "full", h: "full", pad: 14, gap: 8 }, [
 			ui.row({ w: "full", gap: 8, align: "center" }, [
-				txt(t("changes.title"), { size: 12, weight: "medium", color: "text-chrome" }),
-				txt((totals.files || 0) + " +" + (totals.added || 0) + " −" + (totals.removed || 0), { size: 10, mono: true, tabular: true, color: "text-faint" }),
+				txt(t("changes.title"), { size: TYPE.title, weight: "semibold", color: "text-chrome" }),
+				txt((totals.files || 0) + " +" + (totals.added || 0) + " −" + (totals.removed || 0), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted" }),
 				ui.spacer(),
-				status === "no-vcs" ? txt(t("changes.failed"), { size: 9, color: "#F85149" }) : null,
+				status === "no-vcs" ? txt(t("changes.failed"), { size: TYPE.meta, color: "status-danger" }) : null,
 			]),
 			empty || failed || loading
 				? ui.col({ w: "full", grow: 1, align: "center", justify: "center" }, [body])
@@ -1745,11 +1759,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			left += w;
 		}
 		return ui.col({ w: "full", gap: 5 }, [
-			section(t("context.lastStep"), txt(compact(total) + " tok", { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+			section(t("context.lastStep"), txt(compact(total) + " tok", { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 			ui.box({ w: "full", h: 4, minH: 4, radius: 1, fill: "surface-3", clip: true }, segments),
 			ui.row({ w: "full", gap: 10, align: "center" }, parts.map((part) => txt(part.label + " " + part.pct + "%", {
 				key: "hub-context-label-" + part.key,
-				size: 9,
+				size: TYPE.meta,
 				mono: true,
 				tabular: true,
 				color: part.n ? "text-muted" : "text-faint",
@@ -1788,15 +1802,15 @@ module.exports = plugin.defineWindow((ctx) => {
 				press: "surface-3",
 				onPress: () => openPackage(),
 			}, [
-				txt("↑", { size: 9, color: p.accent, noWrap: true }),
-				txt(updateState.latest, { size: 9, mono: true, color: "text-muted", noWrap: true }),
+				txt("↑", { size: TYPE.meta, color: p.accent, noWrap: true }),
+				txt(updateState.latest, { size: TYPE.meta, mono: true, color: "text-muted", noWrap: true }),
 			])
 			: null;
 
-		const header = ui.col({ w: "full", px: pad, pt: pad, pb: 8, gap: 6, shrink: false }, [
+		const header = ui.col({ w: "full", px: pad, pt: pad, pb: 10, gap: 7, shrink: false }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
 				dot(status.color, s.busy ? { loop: anim("blink:2:0.35") } : null),
-				txt(t("status." + status.key), { size: 10, weight: "medium", color: status.color, noWrap: true }),
+				txt(t("status." + status.key), { size: TYPE.body, weight: "medium", color: status.color, noWrap: true }),
 				ui.spacer(),
 				updateBadge,
 				txt(model.name, {
@@ -1811,23 +1825,23 @@ module.exports = plugin.defineWindow((ctx) => {
 			]),
 			txt(s.title || t("untitled"), {
 				key: "hub-title",
-				size: 15,
-				weight: "medium",
+				size: TYPE.title,
+				weight: "semibold",
 				color: "text-chrome",
 				truncate: true,
 				w: "full",
 			}),
 			txt(middlePath(s.directory || "", pathChars), {
 				key: "hub-path",
-				size: 9,
+				size: TYPE.meta,
 				mono: true,
-				color: "text-faint",
+				color: "text-weak",
 				truncate: true,
 				w: "full",
 				help: s.directory || "",
 			}),
 			ui.row({ w: "full", gap: 8, align: "center" }, [
-				txt(t("context"), { size: 9, color: "text-weak", noWrap: true }),
+				txt(t("context"), { size: TYPE.meta, color: "text-weak", noWrap: true }),
 				pct === null ? null : segmentBar(pct, color, 10, 5),
 				metric(pct === null ? 0 : pct, pct === null ? "—" : Math.round(pct) + "%", {
 					minW: 30,
@@ -1835,7 +1849,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					color: color,
 				}),
 				ui.spacer(),
-				timing ? txt(timing.text, { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }) : null,
+				timing ? txt(timing.text, { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true }) : null,
 			]),
 			rule(),
 		]);
@@ -1848,14 +1862,14 @@ module.exports = plugin.defineWindow((ctx) => {
 					const st = statusOf(kid);
 					return ui.row({ key: "hub-agent-" + kid.id, w: "full", gap: 6, align: "center" }, [
 						dot(st.color),
-						txt(kid.title || t("untitled"), { size: 10, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
-						txt(t("status." + st.key), { size: 9, color: st.color, noWrap: true }),
+						txt(kid.title || t("untitled"), { size: TYPE.body, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
+						txt(t("status." + st.key), { size: TYPE.meta, color: st.color, noWrap: true }),
 					]);
 				});
 				body.push(ui.col({ key: "hub-agents", w: "full", gap: 4, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
-					section(t("agents"), txt(String(kids.length), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+					section(t("agents"), txt(String(kids.length), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 					...rows,
-					kids.length > 3 ? txt(moreText(kids.length - 3), { size: 9, color: "text-faint" }) : null,
+					kids.length > 3 ? txt(moreText(kids.length - 3), { size: TYPE.meta, color: "text-muted" }) : null,
 				]));
 			}
 		}
@@ -1888,13 +1902,10 @@ module.exports = plugin.defineWindow((ctx) => {
 					const lines = [
 						ui.row({ w: "full", gap: 6, align: "center" }, [
 							ui.box({ key: "hub-rail-" + round.id, w: 2, h: 17, shrink: false, radius: 1, fill: "text-weak", opacity: active ? 1 : 0 }),
-							ui.row({ w: 8, align: "center" }, [
-								txt(active ? "▍" : "", { size: 9, color: "text-weak", noWrap: true }),
-							]),
-							txt(clock(round.ts), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true, w: 38 }),
+							txt(clock(round.ts), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true, w: 38 }),
 							txt(oneLine(round.text), {
 								key: "hub-round-text-" + round.id,
-								size: 10,
+								size: TYPE.body,
 								color: active ? "text-chrome" : "text-muted",
 								truncate: true,
 								grow: 1,
@@ -1906,9 +1917,9 @@ module.exports = plugin.defineWindow((ctx) => {
 					if (round.reply) {
 						lines.push(ui.row({ w: "full", gap: 6, align: "center" }, [
 							ui.box({ key: "hub-rail2-" + round.id, w: 2, h: 13, shrink: false, fill: "text-chrome", opacity: 0 }),
-							txt(t("ai"), { size: 9, color: "text-faint", noWrap: true, w: 8 }),
-							txt(clock(round.replyTs), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true, w: 38 }),
-							txt(oneLine(round.reply), { size: 9, color: "text-faint", truncate: true, grow: 1, shrink: true, minW: 0 }),
+							txt(t("ai"), { size: TYPE.meta, color: "text-muted", noWrap: true, w: 12 }),
+							txt(clock(round.replyTs), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true, w: 38 }),
+							txt(oneLine(round.reply), { size: TYPE.meta, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
 						]));
 					}
 					if (p.showReceipts) {
@@ -1920,8 +1931,8 @@ module.exports = plugin.defineWindow((ctx) => {
 							if (stats.ms) bits.push(shortElapsed(stats.ms));
 							lines.push(ui.row({ w: "full", gap: 6, align: "center" }, [
 								ui.box({ key: "hub-rail3-" + round.id, w: 2, h: 13, shrink: false, fill: "text-chrome", opacity: 0 }),
-								txt("↳", { size: 9, color: "text-faint", noWrap: true, w: 8 }),
-								txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, grow: 1, shrink: true, minW: 0 }),
+								txt("↳", { size: TYPE.meta, color: "text-faint", noWrap: true, w: 10 }),
+								txt(bits.join(" · "), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
 							]));
 						}
 					}
@@ -1929,7 +1940,7 @@ module.exports = plugin.defineWindow((ctx) => {
 						key: "hub-round-" + round.id,
 						w: "full",
 						gap: 2,
-						px: 5,
+						px: 0,
 						py: 4,
 						radius: 5,
 						hover: "surface-2",
@@ -1943,11 +1954,11 @@ module.exports = plugin.defineWindow((ctx) => {
 					}, lines);
 				});
 				body.push(ui.col({ w: "full", gap: 2 }, [
-					section(t("recent"), txt(String(rounds.length), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+					section(t("recent"), txt(rounds.length + " " + t("recent.unit"), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 					...roundRows,
 					rounds.length > shown.length
 						? ui.row({ key: "hub-rounds-more", w: "full", justify: "center", py: 3, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => { roundLimit += 12; try { panel.Refresh(); } catch (_) {} } }, [
-							txt(moreText(rounds.length - shown.length), { size: 9, color: "text-faint", noWrap: true }),
+							txt(moreText(rounds.length - shown.length), { size: TYPE.meta, color: "text-muted", noWrap: true }),
 						])
 						: null,
 				]));
@@ -1963,9 +1974,9 @@ module.exports = plugin.defineWindow((ctx) => {
 			layout: layoutOn(),
 		}, [
 			header,
-			ui.col({ w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 10, pb: 0, gap: 12, scrollY: true, clip: true }, body),
+			ui.col({ w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 12, pb: 0, gap: 12, scrollY: true, clip: true }, body),
 			ui.row({ w: "full", px: pad, pt: 6, pb: pad, shrink: false }, [
-				txt(updatedText(now() - updated), { size: 9, color: "text-faint", noWrap: true }),
+				txt(updatedText(now() - updated), { size: TYPE.meta, color: "text-muted", noWrap: true }),
 			]),
 		]);
 	}

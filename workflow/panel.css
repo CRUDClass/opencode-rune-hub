@@ -16,8 +16,8 @@ body { overflow: hidden; }
 .tool-copy { width: 100%; min-width: 0; display: grid; }
 .tool strong, .tool small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .tool strong { font-size: 11px; font-weight: 600; }
-.tool small { font-size: 9.5px; color: var(--hub-muted, GrayText); font-variant-numeric: tabular-nums; }
-.fit { position: absolute; top: 7px; right: 7px; z-index: 10; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 1px solid var(--hub-border, #8492a75c); border-radius: 5px; background: transparent; color: var(--hub-muted, GrayText); opacity: .6; cursor: pointer; transition: opacity .16s ease, background-color .16s ease; }
+.tool small { font-size: 10px; color: var(--hub-muted, GrayText); font-variant-numeric: tabular-nums; }
+.fit { position: absolute; top: 8px; right: 8px; z-index: 10; width: 22px; height: 22px; display: grid; place-items: center; padding: 0; border: 1px solid var(--hub-border, #8492a75c); border-radius: 6px; background: transparent; color: var(--hub-muted, GrayText); opacity: .7; cursor: pointer; transition: opacity .16s ease, background-color .16s ease; }
 .fit:hover { opacity: 1; background: var(--hub-surface, Canvas); }
 .fit:focus-visible { opacity: 1; outline: 1px solid var(--hub-accent, #6688bd); outline-offset: 1px; }
 .active-edge { animation: flow .75s linear infinite; }
