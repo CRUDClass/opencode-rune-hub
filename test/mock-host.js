@@ -5,6 +5,7 @@ const vm = require("vm");
 const path = require("path");
 
 const now = 1_700_000_000_000;
+let clock = now;
 let failures = 0;
 function check(name, ok, detail) {
 	if (!ok) {
@@ -86,6 +87,7 @@ const child = Object.assign({}, session, { id: "ses_kid", title: "Child", parent
 const idleSession = Object.assign({}, session, { id: "ses_idle", title: "Idle session", busy: false, status: "idle", updated: now - 5000 });
 const errorSession = Object.assign({}, session, { id: "ses_error", title: "Error session", busy: false, status: "error", updated: now - 7000 });
 const waitSession = Object.assign({}, session, { id: "ses_wait", title: "Wait session", busy: true, status: "waiting-permission", updated: now - 3000 });
+const stormSession = Object.assign({}, session, { id: "ses_storm", title: "Storm session", updated: now - 200 });
 
 const workflowRows = [
 	{
@@ -194,15 +196,17 @@ const diffDoc = {
 	Close() { this.closed = true; },
 };
 
-const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [] };
+const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, prefsGets: 0, userFetches: 0 };
 let routed = session;
+let failUser = false;
+let panelState = "open";
 
 const services = {
 	Sessions: {
 		Changed: signal(),
 		RoutedChanged: signal(),
 		Routed: () => routed,
-		Get: (id) => ({ ses_kid: child, ses_idle: idleSession, ses_error: errorSession, ses_wait: waitSession }[id] || session),
+		Get: (id) => ({ ses_kid: child, ses_idle: idleSession, ses_error: errorSession, ses_wait: waitSession, ses_storm: stormSession }[id] || session),
 		List: () => [session, child],
 	},
 	Models: { Get: () => ({ modelName: "deepseek-v4", contextLimit: 100_000 }) },
@@ -220,13 +224,17 @@ const services = {
 	},
 	Layout: {
 		OpenPanel: (...a) => calls.panes.push(a),
-		PanelState: () => "open",
+		PanelState: () => panelState,
 		OpenSettings: (...a) => calls.panes.push(a),
 	},
 	Server: {
 		RequestAsync: async (method, url) => {
 			if (url.includes("type=assistant")) return { ok: true, json: { data: assistantRows } };
-			if (url.includes("type=user")) return { ok: true, json: { data: userRows, cursor: null } };
+			if (url.includes("type=user")) {
+				calls.userFetches++;
+				if (failUser) return { ok: false, status: 500, error: "offline" };
+				return { ok: true, json: { data: userRows, cursor: null } };
+			}
 			const match = url.match(/\/api\/session\/([^/]+)\/message/);
 			const rows = match && workflowBySession[decodeURIComponent(match[1])] ? workflowBySession[decodeURIComponent(match[1])] : workflowRows;
 			return {
@@ -238,12 +246,13 @@ const services = {
 			};
 		},
 	},
+	Http: { FetchAsync: async () => ({ ok: true, json: { version: "9.9.9" } }) },
 	Images: { FromSvg: () => "img-1", Release: () => {} },
 	Embeds: { Available: () => false, Changed: signal(), Message: signal() },
 	Theme: { IsDark: () => true, Resolve: () => "#202020", Changed: signal() },
 	App: { ReducedMotion: () => false, ReducedMotionChanged: signal() },
 	System: {
-		Now: () => now,
+		Now: () => clock,
 		CopyText: (v) => calls.copied.push(v),
 		OpenExternal: () => {},
 	},
@@ -275,25 +284,30 @@ const prefs = (() => {
 	const changed = signal();
 	return {
 		Changed: changed,
-		Get: () => Object.assign({}, value),
+		Get: () => { calls.prefsGets++; return Object.assign({}, value); },
 		Set: (next) => { value = next; changed.Fire(next); },
 	};
 })();
 
+function handle() {
+	return { Refresh() { calls.refreshes++; }, Withdraw() {} };
+}
+
 const ctx = {
 	GetService: (name) => services[name],
-	AddSlot: (spec) => { calls.slots.push(spec); return { Refresh() {}, Withdraw() {} }; },
-	AddPanel: (spec) => { calls.panes.push(spec); return { Refresh() {}, Withdraw() {} }; },
-	AddSettingsPage: (spec) => { calls.settings = spec; return { Refresh() {}, Withdraw() {} }; },
-	AddDialog: (spec) => { calls.dialog = spec; return { Refresh() {}, Withdraw() {} }; },
-	AddTitlebarItem: (spec) => { calls.title = spec; return { Refresh() {}, Withdraw() {} }; },
-	AddComposerPill: (spec) => { calls.pill = spec; return { Refresh() {}, Withdraw() {} }; },
+	AddSlot: (spec) => { calls.slots.push(spec); return handle(); },
+	AddPanel: (spec) => { calls.panes.push(spec); return handle(); },
+	AddSettingsPage: (spec) => { calls.settings = spec; return handle(); },
+	AddDialog: (spec) => { calls.dialog = spec; return handle(); },
+	AddTitlebarItem: (spec) => { calls.title = spec; return handle(); },
+	AddComposerPill: (spec) => { calls.pill = spec; return handle(); },
 	AddCommand: (spec) => calls.commands.push(spec),
 	Disposing: signal(),
 };
 
 // ---- load the plugin ---------------------------------------------------------
 const pending = new Set();
+const waits = [];
 const task = {
 	spawn(fn) {
 		const p = Promise.resolve()
@@ -304,7 +318,9 @@ const task = {
 		return p;
 	},
 	wait(seconds) {
-		return seconds >= 2 ? new Promise(() => {}) : Promise.resolve();
+		const ms = Number(seconds) * 1000;
+		if (!Number.isFinite(ms) || ms <= 0) return Promise.resolve();
+		return new Promise((resolve) => waits.push({ at: clock + ms, resolve }));
 	},
 };
 globalThis.task = task;
@@ -323,9 +339,18 @@ wrapper(requireStub, mod, mod.exports, "init.js", __dirname);
 check("defineWindow called", typeof windowFactory === "function");
 windowFactory(ctx);
 
-async function settle(rounds) {
+async function settle(rounds, stepMs) {
+	const step = stepMs || 50;
 	for (let i = 0; i < (rounds || 3); i++) {
 		await new Promise((r) => setTimeout(r, 10));
+		clock += step;
+		while (waits.length) {
+			const due = waits.reduce((a, b) => (a.at <= b.at ? a : b));
+			if (due.at > clock) break;
+			waits.splice(waits.indexOf(due), 1);
+			due.resolve();
+			await new Promise((r) => setTimeout(r, 0));
+		}
 		await Promise.race([
 			Promise.allSettled(Array.from(pending)),
 			new Promise((r) => setTimeout(r, 40)),
@@ -349,6 +374,12 @@ async function settle(rounds) {
 	await settle(6);
 	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
 	check("panel renders", !!panel);
+	const getsBefore = calls.prefsGets;
+	panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	check("panel reads stored preferences once, not per lookup", calls.prefsGets - getsBefore <= 1, String(calls.prefsGets - getsBefore));
+	await settle(3, 1000);
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	check("startup version check surfaces the published version", texts(panel).includes("9.9.9"), texts(panel));
 	check("panel shows workflow", texts(panel).includes("Workflow") || texts(panel).includes("任务工作流"), texts(panel));
 	const workflowTicks = [];
 	let workflowPrompt = null;
@@ -380,6 +411,12 @@ async function settle(rounds) {
 		if (key.indexOf("hub-trace-tick-") === 0) pickedTicks.push(node);
 	});
 	check("clicking a step selects it", !!pickedHero && texts(pickedHero).includes("Step 01") && pickedHero.props.fill === "surface-2" && tickOutline(pickedTicks[0]) === 1, (pickedHero && texts(pickedHero)) + " / " + (pickedHero && pickedHero.props.fill) + " / " + tickOutline(pickedTicks[0]));
+	const pickedRecentKeys = [];
+	walk(panel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key.indexOf("hub-trace-recent-") === 0) pickedRecentKeys.push(key);
+	});
+	check("selected step is not repeated in the recent list", !pickedRecentKeys.includes("hub-trace-recent-msg_w1"), JSON.stringify(pickedRecentKeys));
 	pickedTicks[0].props.onPress();
 	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
 	let clearedHero = null;
@@ -438,6 +475,33 @@ async function settle(rounds) {
 	const waitPanel = panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
 	check("waiting turn asks for permission", texts(waitPanel).includes("rm -rf build") && texts(waitPanel).includes("Waiting for permission"), texts(waitPanel));
 	check("waiting turn is not drawn as running", !texts(waitPanel).includes("Running"), texts(waitPanel));
+	const waitTicks = [];
+	walk(waitPanel, (node) => {
+		if (String(node.props?.key || "").indexOf("hub-trace-tick-") === 0) waitTicks.push(node);
+	});
+	check("waiting turn offers a step to select", waitTicks.length >= 1, String(waitTicks.length));
+	waitTicks[0].props.onPress();
+	const waitSelected = panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
+	check("selecting a step keeps the permission prompt", texts(waitSelected).includes("Waiting for permission"), texts(waitSelected));
+	check("selecting a step does not redraw the waiting turn as running", !texts(waitSelected).includes("Running"), texts(waitSelected));
+	let waitTick = null;
+	walk(waitSelected, (node) => {
+		if (node.props?.key === waitTicks[0].props.key) waitTick = node;
+	});
+	waitTick.props.onPress();
+	calls.userFetches = 0;
+	failUser = true;
+	routed = stormSession;
+	panelSpec.render(null, { sessionId: "ses_storm", width: 320 });
+	await settle(2);
+	const firstFetch = calls.userFetches;
+	check("a failed directory fetch is attempted", firstFetch >= 1, String(firstFetch));
+	panelSpec.render(null, { sessionId: "ses_storm", width: 320 });
+	panelSpec.render(null, { sessionId: "ses_storm", width: 320 });
+	await settle(2);
+	check("a failed directory fetch is throttled for a minute", calls.userFetches === firstFetch, String(firstFetch) + " -> " + String(calls.userFetches));
+	failUser = false;
+	routed = session;
 	check("panel shows context make-up", texts(panel).includes("last step") && texts(panel).includes("Cache"), texts(panel));
 	check("panel shows turn timing", texts(panel).includes("this turn"), texts(panel));
 	check("panel shows todos", texts(panel).includes("Todos"), texts(panel));
@@ -512,6 +576,15 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	check("notification fired", calls.notifications.length === 1 && calls.notifications[0].sound === false);
 	check("chime played", calls.chimes.length === 1 && calls.chimes[0].mime === "audio/wav");
 	check("power lock released", calls.released === 1);
+
+	// Virtual time: the 5s ticker and its 30s sweep must actually run.
+	const refreshBefore = calls.refreshes;
+	await settle(6, 5000);
+	check("5s ticker keeps refreshing the panel", calls.refreshes > refreshBefore, String(refreshBefore) + " -> " + String(calls.refreshes));
+	panelState = "closed";
+	routed = session;
+	services.Sessions.RoutedChanged.Fire(session);
+	check("routing a session opens a closed panel", calls.panes.some((entry) => Array.isArray(entry) && entry[0] === "hub" && entry[1] && entry[1].sessionId === "ses_1"), JSON.stringify(calls.panes.filter((entry) => Array.isArray(entry))));
 
 	console.log(failures ? "\n" + failures + " failure(s)" : "\nall checks passed");
 	process.exitCode = failures ? 1 : 0;

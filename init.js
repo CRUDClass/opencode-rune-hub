@@ -42,16 +42,9 @@ const STR = {
 		"empty.body": "Open a session to see its figures.",
 		untitled: "Untitled",
 		context: "Context",
-		noLimit: "No context limit reported",
-		lastStep: "last step",
-		cost: "Cost",
-		duration: "Duration",
-		messages: "Messages",
 		agents: "Agents",
 		recent: "Turns",
-		you: "You",
 		ai: "AI",
-		tokens: "tokens",
 		more: "more",
 		"sec.surfaces": "Surfaces",
 		"sec.content": "Content",
@@ -93,11 +86,8 @@ const STR = {
 		"update.failed": "Check failed",
 		"update.open": "Open npm",
 		"update.later": "Later",
-		"update.badge": "new version",
-		"update.checkedAt": "checked",
 		"changes.title": "Changes",
 		"changes.none": "No file changes",
-		"changes.open": "Open diff",
 		"changes.loading": "Reading changes…",
 		"changes.dialog": "Changes",
 		"changes.failed": "This diff could not be read.",
@@ -130,7 +120,6 @@ const STR = {
 		"u.justNow": "updated just now",
 		"u.updated": "updated",
 		"u.ago": "ago",
-		"sec.motion": "Motion",
 		"row.motion": "Motion",
 		"row.motionDesc": "Full adds movement to state changes; quiet keeps only layout; off is still.",
 		"motion.full": "Full",
@@ -162,8 +151,6 @@ const STR = {
 		"workflow.running": "Running",
 		"workflow.receiving": "Receiving",
 		"workflow.pending": "Queued",
-		"workflow.you": "You",
-		"workflow.thisTurn": "This turn",
 		"verb.read": "Read",
 		"verb.write": "Write",
 		"verb.edit": "Edit",
@@ -178,7 +165,6 @@ const STR = {
 		"verb.tool": "Tool",
 		"verb.tools": "Tools",
 		"recent.unit": "turns",
-		"agents.more": "more",
 	},
 	zh: {
 		"status.idle": "空闲",
@@ -190,16 +176,9 @@ const STR = {
 		"empty.body": "打开一个会话查看数据。",
 		untitled: "未命名",
 		context: "上下文",
-		noLimit: "模型未报告上下文上限",
-		lastStep: "最后一步",
-		cost: "费用",
-		duration: "时长",
-		messages: "消息",
 		agents: "子会话",
 		recent: "对话目录",
-		you: "你",
 		ai: "AI",
-		tokens: "tokens",
 		more: "更多",
 		"sec.surfaces": "显示与行为",
 		"sec.content": "内容",
@@ -241,11 +220,8 @@ const STR = {
 		"update.failed": "检查失败",
 		"update.open": "打开 npm",
 		"update.later": "以后",
-		"update.badge": "有新版本",
-		"update.checkedAt": "检查于",
 		"changes.title": "变更",
 		"changes.none": "没有文件变更",
-		"changes.open": "打开差异",
 		"changes.loading": "正在读取变更…",
 		"changes.dialog": "变更",
 		"changes.failed": "无法读取该差异。",
@@ -278,7 +254,6 @@ const STR = {
 		"u.justNow": "刚刚更新",
 		"u.updated": "更新于",
 		"u.ago": "前",
-		"sec.motion": "动效",
 		"row.motion": "动效",
 		"row.motionDesc": "完整跟随状态变化；克制只保留布局过渡；关闭则完全静止。",
 		"motion.full": "完整",
@@ -310,8 +285,6 @@ const STR = {
 		"workflow.running": "运行中",
 		"workflow.receiving": "接收中",
 		"workflow.pending": "排队",
-		"workflow.you": "你",
-		"workflow.thisTurn": "本轮请求",
 		"verb.read": "读取",
 		"verb.write": "写入",
 		"verb.edit": "编辑",
@@ -326,7 +299,6 @@ const STR = {
 		"verb.tool": "工具",
 		"verb.tools": "工具",
 		"recent.unit": "轮",
-		"agents.more": "个更多",
 	},
 };
 
@@ -386,11 +358,19 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	let stopped = false;
 	let settingsPage = null;
+	let confCache = null;
 
 	function conf() {
+		if (confCache) return confCache;
 		const p = Object.assign({}, DEFAULTS, prefs.Get());
 		if (p.lang !== "zh" && p.lang !== "en") p.lang = defaultLang;
+		confCache = p;
 		return p;
+	}
+
+	// Every getter funnels through conf(), so one cache invalidation covers the surface.
+	function invalidateConf() {
+		confCache = null;
 	}
 
 	function lang() {
@@ -409,9 +389,10 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	function setPref(key, value) {
-		const next = conf();
+		const next = Object.assign({}, conf());
 		next[key] = value;
 		prefs.Set(next);
+		invalidateConf();
 	}
 
 	// Commands run while the host is still closing the palette.
@@ -460,6 +441,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		} catch (_) {
 			return Date.now();
 		}
+	}
+
+	// Session-keyed caches hold one small record per session ever opened. Drop the oldest
+	// so a window left open for weeks does not grow them without bound.
+	function capMap(map, max) {
+		while (map.size > max) map.delete(map.keys().next().value);
 	}
 
 	// Semantic tokens let the canvas follow the app theme; the fallbacks only matter on a
@@ -631,10 +618,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		return t("u.updated") + " " + value + unit + " " + t("u.ago");
 	}
 
-	function agentCount(n) {
-		return lang() === "zh" ? n + " 个子会话" : n + (n === 1 ? " agent" : " agents");
-	}
-
 	function moreText(n) {
 		return lang() === "zh" ? "还有 " + n + " 个" : "+" + n + " " + t("more");
 	}
@@ -755,21 +738,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		return ui.box(Object.assign({ key: "dot-" + color, w: 6, h: 6, radius: 3, fill: color }, props || {}));
 	}
 
-	function fact(label, value) {
-		return ui.row({ w: "full", gap: 8, align: "center" }, [
-			txt(label, { size: 10, color: "text-weak", noWrap: true }),
-			ui.spacer(),
-			txt(value, {
-				size: 11,
-				mono: true,
-				tabular: true,
-				color: "text-strong",
-				noWrap: true,
-				truncate: true,
-			}),
-		]);
-	}
-
 	function segmentBar(pct, color, count, cellW) {
 		const filled = Math.max(0, Math.min(count, Math.round((pct / 100) * count)));
 		const cells = [];
@@ -846,10 +814,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		const ttl = s.busy ? 15000 : RATE_TTL;
 		if (hit && (hit.fetching || now() - hit.at < ttl)) return;
 		rateCache.set(s.id, { at: now(), value: hit ? hit.value : null, fetching: true, wasBusy: s.busy });
+		capMap(rateCache, 64);
 		task.spawn(async () => {
 			let value = null;
 			try {
-				const path = "/api/session/" + s.id + "/message?type=assistant&limit=5&order=desc";
+				const path = "/api/session/" + encodeURIComponent(s.id) + "/message?type=assistant&limit=5&order=desc";
 				const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
 				const rows = (res && res.ok && res.json && res.json.data) || [];
 				let fresh = false;
@@ -866,6 +835,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				}
 			} catch (_) {}
 			rateCache.set(s.id, { at: now(), value, fetching: false, wasBusy: s.busy });
+			capMap(rateCache, 64);
 			try {
 				if (bar) bar.Refresh();
 				if (fresh && footerContribution) footerContribution.Refresh();
@@ -902,6 +872,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			}
 		} catch (_) {}
 		changeCache.set(s.id, { at: now(), value });
+		capMap(changeCache, 64);
 		return value;
 	}
 
@@ -911,13 +882,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	function fileColor(status) {
 		return { added: "status-success", deleted: "status-danger", renamed: "status-info" }[status] || "status-warning";
-	}
-
-	function elapsedText(ms) {
-		if (!ms) return "";
-		if (ms < 1000) return ms + " ms";
-		if (ms < 60000) return (ms / 1000).toFixed(1) + " s";
-		return duration(ms);
 	}
 
 	// The bar and the canvas caption use the compact form: 18.2s, not 18.2 s.
@@ -1006,7 +970,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const bits = [];
 		if (r.tools) bits.push(r.tools + " " + t("receipt.tools"));
 		if (r.tok) bits.push(compact(r.tok) + " " + t("receipt.tok"));
-		if (r.ms) bits.push(elapsedText(r.ms));
+		if (r.ms) bits.push(shortElapsed(r.ms));
 		if (!bits.length) return null;
 		return ui.row({ key: "hub-receipt-" + props.messageId, w: "full", gap: 6, align: "center", py: 1, enter: anim("fade slide-up"), exit: anim("fade") }, [
 			txt("↳", { size: TYPE.meta, color: "text-faint", noWrap: true }),
@@ -1108,6 +1072,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			start = now();
 		}
 		turnState.set(session.id, { busy, updated, status: session.status, start, lastMs });
+		capMap(turnState, 64);
 	}
 
 	// The bar reports turn time, not session age: the current turn while one runs, the
@@ -1234,10 +1199,11 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (hit.wasBusy && !s.busy) hit.at = 0;
 			hit.wasBusy = s.busy;
 		}
-		if (hit && (hit.busy || Date.now() - hit.at < ROUND_TTL)) return;
+		if (hit && (hit.busy || now() - hit.at < ROUND_TTL)) return;
 		const entry = hit || { at: 0, rounds: null, busy: false };
 		entry.busy = true;
 		roundCache.set(s.id, entry);
+		capMap(roundCache, 32);
 		task.spawn(async () => {
 			try {
 				const out = [];
@@ -1268,13 +1234,13 @@ module.exports = plugin.defineWindow((ctx) => {
 					const arows = (ares && ares.ok && ares.json && ares.json.data) || [];
 					for (const m of arows) harvestAssistantRow(s, m);
 				} catch (_) {}
-				if (out.length) {
-					entry.rounds = out;
-					entry.at = Date.now();
-				}
+				if (out.length) entry.rounds = out;
 			} catch (_) {
 			} finally {
 				entry.busy = false;
+				// A failed or empty fetch still consumed an attempt: without the timestamp,
+				// every render would kick the same request again.
+				entry.at = now();
 				try { panel.Refresh(); } catch (_) {}
 			}
 		});
@@ -1306,7 +1272,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	function roundsFor(s) {
 		if (!s || !s.id) return [];
 		const hit = roundCache.get(s.id);
-		if (!hit || !hit.rounds || Date.now() - hit.at >= ROUND_TTL) kickRounds(s);
+		if (!hit || !hit.rounds || now() - hit.at >= ROUND_TTL) kickRounds(s);
 		if (hit && hit.rounds && hit.rounds.length) return linkRounds(s, hit.rounds);
 		return roundsOf(s.id);
 	}
@@ -1371,6 +1337,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (!entry) {
 			entry = { next: 0 };
 			workflowCache.set(key, entry);
+			capMap(workflowCache, 32);
 		}
 		if (!entry.fetching && (now() >= entry.next || entry.wasBusy !== s.busy || (now() >= entry.changedAt && entry.version !== s.messagesVersion)) && server) {
 			entry.fetching = true;
@@ -1414,7 +1381,6 @@ module.exports = plugin.defineWindow((ctx) => {
 	const workflowToggleHeight = 26;
 	const workflowExpandedHeight = 360;
 	const workflowMaxRecent = 3;
-	const workflowMaxTicks = 12;
 	const workflowMaxSteps = 8;
 	const workflowCollapsedMin = 156;
 
@@ -1504,17 +1470,23 @@ module.exports = plugin.defineWindow((ctx) => {
 		return list.map((item, index) => workflowNestedItem(item, index)).filter(Boolean);
 	}
 
+	// MCP tools arrive as mcp__x, x.mcp.y, mcp-x or magpie.x; compare one normalized
+	// form so a new naming style only has to be taught here.
+	function isMcpName(name) {
+		return /^mcp__|(^|_)mcp(_|$)|magpie_/.test(String(name || "").toLowerCase().replace(/[-.]/g, "_"));
+	}
+
 	// A tool call is shown by what it was aimed at, not by its payload. Keep the tool
 	// name as the secondary line; this function gives the chip its primary label.
-	function workflowPrimary(name, input, metadata) {
+	function workflowPrimary(name, input, metadata, nested) {
 		const raw = input && typeof input === "object" ? input : {};
-		const nested = workflowNestedItems(metadata);
-		if (nested.length) {
-			const first = nested.find((item) => item.primary) || nested[0];
+		const inner = nested || workflowNestedItems(metadata);
+		if (inner.length) {
+			const first = inner.find((item) => item.primary) || inner[0];
 			const label = first?.primary || first?.name || "";
-			return workflowClip(nested.length > 1 ? label + " +" + (nested.length - 1) : label, 64);
+			return workflowClip(inner.length > 1 ? label + " +" + (inner.length - 1) : label, 64);
 		}
-		if (/(^mcp__|(^|[._-])mcp([._-]|$)|magpie\.)/i.test(name)) {
+		if (isMcpName(name)) {
 			const tool = workflowFirstString(raw.name, raw.tool, raw.toolName, raw.method);
 			if (tool) return workflowClip(tool, 64);
 		}
@@ -1552,13 +1524,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		const input = part.state?.input;
 		const metadata = part.state?.metadata || part.metadata;
 		const created = part.time?.created || part.time?.ran || 0;
+		const nested = workflowNestedItems(metadata);
 		return {
 			id: String(part.id || name + "-" + created + "-" + ordinal),
 			name: name,
 			status: part.state?.status || "pending",
 			time: part.time || {},
-			primary: workflowPrimary(name, input, metadata),
-			nested: workflowNestedItems(metadata),
+			primary: workflowPrimary(name, input, metadata, nested),
+			nested: nested,
 			diff: workflowDiff(input, metadata),
 			error: workflowError(part),
 		};
@@ -1584,14 +1557,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		const start = Number.isFinite(call.time?.ran) ? call.time.ran : call.time?.created;
 		const end = call.time?.completed;
 		return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
-	}
-
-	function workflowCallElapsed(call, nowMs) {
-		const explicit = workflowCallMs(call);
-		if (explicit !== null) return explicit;
-		if (call.status !== "running" && call.status !== "streaming") return null;
-		const start = Number.isFinite(call.time?.ran) ? call.time.ran : call.time?.created;
-		return Number.isFinite(start) ? Math.max(0, nowMs - start) : null;
 	}
 
 	function workflowStepStats(step, nowMs, live) {
@@ -1652,7 +1617,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		const key = workflowScope(s);
 		const saved = workflowSelected.get(key);
 		if (saved && saved.turnId === turnId && saved.stepId === stepId) workflowSelected.delete(key);
-		else workflowSelected.set(key, { turnId: turnId, stepId: stepId });
+		else {
+			workflowSelected.set(key, { turnId: turnId, stepId: stepId });
+			capMap(workflowSelected, 32);
+		}
 		try { panel.Refresh(); } catch (_) {}
 	}
 
@@ -1669,7 +1637,10 @@ module.exports = plugin.defineWindow((ctx) => {
 	function workflowToggleTurn(s, promptId) {
 		const key = workflowScope(s);
 		if (workflowOpen.get(key) === promptId) workflowOpen.delete(key);
-		else workflowOpen.set(key, promptId);
+		else {
+			workflowOpen.set(key, promptId);
+			capMap(workflowOpen, 32);
+		}
 		try { panel.Refresh(); } catch (_) {}
 	}
 
@@ -1700,7 +1671,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (/(todo)/.test(n)) return t("verb.todos");
 		if (/(codegraph|graph)/.test(n)) return t("verb.graph");
 		if (/skill/.test(n)) return t("verb.skill");
-		if (/^mcp__|(^|_)mcp(_|$)|magpie_/.test(n)) return t("verb.mcp");
+		if (isMcpName(n)) return t("verb.mcp");
 		return t("verb.tool");
 	}
 
@@ -1828,7 +1799,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	function workflowTicks(s, steps, selectedId, width, turnId) {
-		const trace = steps.length > workflowMaxTicks ? steps.slice(-workflowMaxTicks) : steps;
+		const trace = steps;
 		const stripW = Math.max(80, width - 22);
 		const slot = stripW / trace.length;
 		const cells = trace.map((step, index) => {
@@ -2029,12 +2000,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		const selectedId = workflowSelectedStep(s, promptId);
 		const selected = visible.find((step) => step.id === selectedId) || null;
 		const focus = selected || current;
-		const recent = visible.filter((step) => step.id !== current.id).slice(-workflowMaxRecent).reverse();
+		const recent = visible.filter((step) => step.id !== focus.id).slice(-workflowMaxRecent).reverse();
 		const waiting = s.status === "waiting-permission" || s.status === "waiting-question";
 		const turnError = s.status === "error";
 		const lastError = views.filter((step) => step.error).pop()?.error || "";
 		let state;
-		if (selected) {
+		if (waiting) {
+			// A turn blocked on permission must stay visible even while a step is selected.
+			state = { color: "status-warning", label: t("status." + s.status), active: false, hint: s.status === "waiting-question" ? t("workflow.waitQuestion") : t("workflow.waitPermission"), error: "" };
+		} else if (turnError || current.status === "error") {
+			state = { color: "status-danger", label: t("workflow.failed"), active: false, hint: "", error: current.error || lastError || t("workflow.turnFailed") };
+		} else if (selected) {
 			// Inspecting an older step: the hero follows the selected step, not the live tail.
 			state = {
 				color: workflowColor(focus.status),
@@ -2043,10 +2019,6 @@ module.exports = plugin.defineWindow((ctx) => {
 				hint: "",
 				error: focus.error || "",
 			};
-		} else if (waiting) {
-			state = { color: "status-warning", label: t("status." + s.status), active: false, hint: s.status === "waiting-question" ? t("workflow.waitQuestion") : t("workflow.waitPermission"), error: "" };
-		} else if (turnError || current.status === "error") {
-			state = { color: "status-danger", label: t("workflow.failed"), active: false, hint: "", error: current.error || lastError || t("workflow.turnFailed") };
 		} else if (s.busy) {
 			state = { color: "status-warning", label: t("workflow.running"), active: !!current.active, hint: "", error: "" };
 		} else {
@@ -2220,6 +2192,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const prior = roundSeen.get(key);
 		if (!prior || prior !== head) {
 			roundSeen.set(key, head);
+			capMap(roundSeen, 64);
 			return head;
 		}
 		return null;
@@ -2756,6 +2729,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	} catch (_) {}
 
 	prefs.Changed.Connect(() => {
+		invalidateConf();
 		try { syncPower(sessions.Routed()); } catch (_) {}
 		refresh();
 		try {

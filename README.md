@@ -14,8 +14,8 @@ One window plugin, four surfaces, one snapshot — the bar, the panel, the assis
   - child sessions (agents), at most three rows plus a count
   - **Changes** — the first five files added, modified, deleted or renamed, with fixed `+` / `−` columns; the list scrolls inside its own section when there are more, while its header and **Show all** stay put. Click a row or the header to open the diff viewer
   - **Todos** — the latest todo list of the turn, with a done/total progress line; the whole list scrolls inside its section, and completed items stay faint
-  - turns directory — the latest requests, newest first, in its own scroll area. The panel itself never scrolls, so the workflow, changes and directory heading stay put while you move through the list; each row carries a receipt (`↳ 4 tools · 18.2k tok · 43s`); click a request to jump back to it, and the active one gets a 2 px rail and a block cursor
-- **Assistant footer** — the same receipt under every assistant message: tool count, tokens and wall time for that turn.
+  - turns directory — the latest requests, newest first, in its own scroll area. The panel itself never scrolls, so the workflow, changes and directory heading stay put while you move through the list; rows inside the latest 30 requests carry a receipt (`↳ 4 tools · 18.2k tok · 43s`); click a request to jump back to it, and the active one gets a 2 px rail and a block cursor
+- **Assistant footer** — the same receipt under the latest 30 assistant messages: tool count, tokens and wall time for that turn. Older replies are outside the fetch window and show none.
 - **Workflow trace** — the current turn, read from the local session API and drawn natively. The latest step is the home card (2 px status rail, verb, target, duration, progress while it runs); the latest steps sit on a tick strip, then three recent steps inline, then a quiet “+N earlier steps” line. Nothing is selected until you click a step; the selected step gets a surface fill and a status rail, and clicking it again clears the selection. Tools that run through `execute` show their nested shell, skill and MCP calls by name, so a step reads as `npm run build · guizang-ppt-skill · agentmemory__memory_recall` rather than “3 nested calls”. `Open whole turn` swaps that for a spine of every step: index, verb, target, status, duration, parallel calls, failures and `+a −r` diffs. The trace grows with its content (156–360 px) and scrolls inside its own frame when expanded, pinned to the newest step; there is no canvas, no pan or zoom, and no React Flow. Busy, idle, failed and waiting-for-permission states each have their own label.
 - **Title chip** — while the routed session is busy, the title bar shows its context percentage and token rate; click it to open the panel.
 - **Bilingual UI** — 中文 / English, follows the app language by default.
@@ -50,7 +50,7 @@ git clone https://gitcode.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode
 | Linux | `~/.local/share/rune-opencode/plugins/opencode-hub` |
 | Windows | `%APPDATA%\rune-opencode\plugins\opencode-hub` |
 
-`install.sh` copies `init.js`, `plugin.toml` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or the docs. Pass the platform path as the first argument on Linux or macOS; on Windows copy those three entries by hand.
+`install.sh` copies `init.js`, `plugin.toml` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or the docs. With no argument it picks the Linux or macOS path above from `uname`; pass a path as the first argument to override. On Windows copy those three entries by hand.
 
 No clone? Install the published package instead — `npm pack opencode-rune-hub`, `tar -xzf opencode-rune-hub-<version>.tgz`, then `./package/install.sh`. Pass a target as the first argument to install somewhere else.
 
@@ -117,6 +117,14 @@ npm publish --registry https://registry.npmjs.org --access public
 ```
 
 `origin` carries two push URLs (GitHub over HTTPS, GitCode over SSH), so a single `git push origin main --tags` updates both Git links in one step.
+
+## Checks
+
+```sh
+node --check init.js    # syntax
+npm test                # mock-host harness, no Rune install needed
+npm run version:check   # plugin.toml, package.json and init.js agree
+```
 
 ## Acknowledgements
 

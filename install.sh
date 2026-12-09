@@ -18,7 +18,14 @@ if [ "${1:-}" = "--npm" ]; then
   shift
 fi
 
-target=${1:-"$HOME/Library/Application Support/rune-opencode/plugins/opencode-hub"}
+if [ -n "${1:-}" ]; then
+  target=$1
+else
+  case "$(uname -s)" in
+    Linux) target="$HOME/.local/share/rune-opencode/plugins/opencode-hub" ;;
+    *) target="$HOME/Library/Application Support/rune-opencode/plugins/opencode-hub" ;;
+  esac
+fi
 payload="init.js plugin.toml icons"
 
 case "$target" in

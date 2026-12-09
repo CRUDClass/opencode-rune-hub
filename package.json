@@ -30,6 +30,7 @@
     "LICENSE"
   ],
   "scripts": {
+    "test": "node test/mock-host.js",
     "version:check": "node scripts/version-check.js",
     "version:sync": "node scripts/version-check.js --sync",
     "prepack": "node scripts/version-check.js"
