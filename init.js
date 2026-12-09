@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.6.0";
+const VERSION = "0.6.1";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -174,6 +174,8 @@ const STR = {
 		"verb.agent": "Agent",
 		"verb.todos": "Todos",
 		"verb.graph": "Graph",
+		"verb.skill": "Skill",
+		"verb.mcp": "MCP",
 		"verb.tool": "Tool",
 		"verb.tools": "Tools",
 		"recent.unit": "turns",
@@ -321,6 +323,8 @@ const STR = {
 		"verb.agent": "代理",
 		"verb.todos": "待办",
 		"verb.graph": "图谱",
+		"verb.skill": "技能",
+		"verb.mcp": "MCP",
 		"verb.tool": "工具",
 		"verb.tools": "工具",
 		"recent.unit": "轮",
@@ -1404,7 +1408,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	// Live Trace: a turn is a timeline, not a node graph. The current step is the only
 	// bright object; the rest is annotation. These are the fixed measures the view composes.
-	const workflowPromptHeight = 42;
 	const workflowHeroHeight = 70;
 	const workflowHeroErrorHeight = 92;
 	const workflowTickHeight = 36;
@@ -1430,7 +1433,9 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	function workflowClip(value, max) {
-		const text = oneLine(value);
+		const raw = String(value || "").trim();
+		if (!raw) return "";
+		const text = oneLine(raw);
 		if (text.length <= max) return text;
 		return text.slice(0, Math.max(1, max - 1)).trimEnd() + "…";
 	}
@@ -1477,20 +1482,47 @@ module.exports = plugin.defineWindow((ctx) => {
 		return workflowClip(error.message || error.type || "", 180);
 	}
 
+	// Nested calls live inside an execute result. Keep only what can be shown:
+	// the tool name, its semantic target, and a short error. The payload stays out.
+	function workflowNestedItem(item, index) {
+		const raw = item && typeof item === "object" ? item : {};
+		const name = workflowFirstString(raw.tool, raw.name, raw.toolName, typeof item === "string" ? item : "");
+		if (!name) return null;
+		const input = raw.input && typeof raw.input === "object" ? raw.input
+			: raw.arguments && typeof raw.arguments === "object" ? raw.arguments : {};
+		const failure = raw.error;
+		return {
+			id: name + "-" + index,
+			name: name,
+			status: workflowFirstString(raw.status),
+			primary: workflowPrimary(name, input, null),
+			error: workflowClip(typeof failure === "string" ? failure : failure?.message || "", 120),
+		};
+	}
+
+	function workflowNestedItems(metadata) {
+		const list = metadata?.toolCalls;
+		if (!Array.isArray(list)) return [];
+		return list.map((item, index) => workflowNestedItem(item, index)).filter(Boolean);
+	}
+
 	// A tool call is shown by what it was aimed at, not by its payload. Keep the tool
 	// name as the secondary line; this function gives the chip its primary label.
 	function workflowPrimary(name, input, metadata) {
-		const zh = lang() === "zh";
 		const raw = input && typeof input === "object" ? input : {};
-		const nested = metadata?.toolCalls;
-		if (Array.isArray(nested) && nested.length) {
-			const names = [];
-			for (const item of nested) {
-				const tool = typeof item === "string" ? item : item && (item.tool || item.name || item.toolName);
-				if (tool && !names.includes(String(tool))) names.push(String(tool));
-			}
-			const label = nested.length + (zh ? " 个内嵌调用" : " nested calls");
-			return workflowClip(label + (names.length ? " · " + names.slice(0, 3).join(", ") : ""), 64);
+		const nested = workflowNestedItems(metadata);
+		if (nested.length) {
+			const first = nested.find((item) => item.primary) || nested[0];
+			const label = first?.primary || first?.name || "";
+			return workflowClip(nested.length > 1 ? label + " +" + (nested.length - 1) : label, 64);
+		}
+		if (/(^mcp__|(^|[._-])mcp([._-]|$)|magpie\.)/i.test(name)) {
+			const tool = workflowFirstString(raw.name, raw.tool, raw.toolName, raw.method);
+			if (tool) return workflowClip(tool, 64);
+		}
+		if (/skill/i.test(name)) {
+			const skill = workflowFirstString(raw.name, raw.skill, raw.command, raw.prompt);
+			if (skill) return workflowClip(skill, 64);
 		}
 		const file = workflowFirstString(raw.filePath, raw.path, raw.file, raw.filename, raw.file_path);
 		if (file && /(read|write|edit|patch|notebook|file)/i.test(name)) return workflowClip(workflowBase(file), 64);
@@ -1507,10 +1539,8 @@ module.exports = plugin.defineWindow((ctx) => {
 				return workflowClip(url, 64);
 			}
 		}
-		const skill = workflowFirstString(raw.skill, raw.name);
-		if (skill && /skill/i.test(name)) return workflowClip(skill, 64);
 		const todoList = Array.isArray(raw.todos) ? raw.todos : Array.isArray(metadata?.todos) ? metadata.todos : null;
-		if (todoList && /todo/i.test(name)) return (zh ? todoList.length + " 项待办" : todoList.length + " todos");
+		if (todoList && /todo/i.test(name)) return lang() === "zh" ? todoList.length + " 项待办" : todoList.length + " todos";
 		const description = workflowFirstString(raw.description, raw.title, raw.label, raw.prompt);
 		if (description && /(task|subagent|agent)/i.test(name)) return workflowClip(description, 64);
 		const generic = workflowFirstString(raw.description, raw.title, raw.label, raw.prompt, raw.query);
@@ -1530,6 +1560,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			status: part.state?.status || "pending",
 			time: part.time || {},
 			primary: workflowPrimary(name, input, metadata),
+			nested: workflowNestedItems(metadata),
 			diff: workflowDiff(input, metadata),
 			error: workflowError(part),
 		};
@@ -1543,6 +1574,10 @@ module.exports = plugin.defineWindow((ctx) => {
 			if (state === "error") return "error";
 			if (state === "running" || state === "streaming") status = "running";
 			else if (state === "pending" && status !== "running") status = "pending";
+			for (const nested of call.nested || []) {
+				if (nested.error || nested.status === "error") return "error";
+				if (nested.status === "running" || nested.status === "streaming") status = "running";
+			}
 		}
 		return status;
 	}
@@ -1597,9 +1632,35 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	const workflowOpen = new Map();
+	const workflowSelected = new Map();
 
 	function workflowScope(s) {
 		return JSON.stringify([s.serverId, s.id]);
+	}
+
+	// Selection is per turn: opening the next prompt starts with nothing selected.
+	function workflowSelectedStep(s, turnId) {
+		const key = workflowScope(s);
+		const saved = workflowSelected.get(key);
+		if (!saved) return "";
+		if (saved.turnId !== turnId) {
+			workflowSelected.delete(key);
+			return "";
+		}
+		return saved.stepId;
+	}
+
+	function workflowToggleStep(s, turnId, stepId) {
+		const key = workflowScope(s);
+		const saved = workflowSelected.get(key);
+		if (saved && saved.turnId === turnId && saved.stepId === stepId) workflowSelected.delete(key);
+		else workflowSelected.set(key, { turnId: turnId, stepId: stepId });
+		try { panel.Refresh(); } catch (_) {}
+	}
+
+	function workflowPick(s, turnId, stepId) {
+		workflowToggleStep(s, turnId, stepId);
+		workflowJump(s, stepId);
 	}
 
 	function workflowIsExpanded(s, promptId) {
@@ -1650,23 +1711,14 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (/(task|subagent|agent)/.test(n)) return t("verb.agent");
 		if (/(todo)/.test(n)) return t("verb.todos");
 		if (/(codegraph|graph)/.test(n)) return t("verb.graph");
+		if (/skill/.test(n)) return t("verb.skill");
+		if (/^mcp__|(^|_)mcp(_|$)|magpie_/.test(n)) return t("verb.mcp");
 		return t("verb.tool");
 	}
 
-	function workflowStepVerb(calls) {
-		const seen = new Set(calls.map((call) => workflowVerb(call.name)));
+	function workflowStepVerbNames(names) {
+		const seen = new Set(names.map((name) => workflowVerb(name)));
 		return seen.size === 1 ? Array.from(seen)[0] : t("verb.tools");
-	}
-
-	function workflowStepTools(calls) {
-		const seen = new Set();
-		const tools = [];
-		for (const call of calls) {
-			if (seen.has(call.name)) continue;
-			seen.add(call.name);
-			tools.push(call);
-		}
-		return tools;
 	}
 
 	function workflowStepDiff(calls) {
@@ -1690,11 +1742,21 @@ module.exports = plugin.defineWindow((ctx) => {
 				|| step.calls.find((call) => call.status === "running" || call.status === "streaming")
 				|| step.calls.find((call) => call.status === "pending")
 				|| step.calls[step.calls.length - 1];
-			const tools = workflowStepTools(step.calls);
+			const names = [];
+			const nestedLabels = [];
+			for (const call of step.calls) {
+				names.push(call.name);
+				for (const nested of call.nested || []) {
+					names.push(nested.name);
+					if (nested.primary && !nestedLabels.includes(nested.primary)) nestedLabels.push(nested.primary);
+				}
+			}
+			const toolNames = Array.from(new Set(names));
 			const diff = workflowStepDiff(step.calls);
-			const error = step.calls.map((call) => call.error).find(Boolean) || "";
+			const nestedError = step.calls.flatMap((call) => call.nested || []).map((nested) => nested.error).find(Boolean) || "";
+			const error = step.calls.map((call) => call.error).find(Boolean) || nestedError;
 			const index = String(ordinal + 1).padStart(2, "0");
-			const verb = workflowStepVerb(step.calls);
+			const verb = workflowStepVerbNames(names);
 			return {
 				id: String(step.id),
 				status: status,
@@ -1702,7 +1764,8 @@ module.exports = plugin.defineWindow((ctx) => {
 				index: index,
 				verb: verb,
 				primary: focus?.primary || t("workflow.noTools"),
-				toolNames: tools.map((call) => call.name).join(", "),
+				toolNames: toolNames.join(", "),
+				nestedText: nestedLabels.slice(0, 3).join(" · "),
 				parallel: workflowMaxConcurrent(step.calls, live),
 				diffText: diff ? "+" + diff.added + " −" + diff.removed : "",
 				error: error,
@@ -1731,40 +1794,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		}, [child]);
 	}
 
-	function workflowPrompt(s, prompt) {
-		const color = s.status === "error" ? "status-danger" : s.busy ? "status-warning" : "status-success";
-		return ui.row({
-			key: "hub-workflow-prompt",
-			w: "full",
-			h: workflowPromptHeight,
-			minH: workflowPromptHeight,
-			shrink: false,
-			px: 10,
-			gap: 8,
-			align: "center",
-			clip: true,
-			onPress: prompt?.id ? () => workflowJump(s, prompt.id) : undefined,
-		}, [
-			ui.box({ w: 2, h: "full", shrink: false, fill: color, radius: 1 }),
-			ui.col({ grow: 1, minW: 0, gap: 1 }, [
-				txt(t("workflow.you"), { size: 9, mono: true, color: "text-muted", noWrap: true }),
-				txt(prompt?.text ? oneLine(prompt.text) : t("workflow.thisTurn"), {
-					size: 11,
-					color: "text-strong",
-					truncate: true,
-					noWrap: true,
-					w: "full",
-					help: prompt?.text ? workflowClip(oneLine(prompt.text), 400) : "",
-				}),
-			]),
-		]);
-	}
-
-	function workflowHero(s, step, state, width) {
+	function workflowHero(s, step, state, width, turnId, selected) {
 		const height = state.error ? workflowHeroErrorHeight : workflowHeroHeight;
 		const meta = [];
 		if (state.hint) meta.push(state.hint);
 		if (step.toolNames) meta.push(step.toolNames);
+		if (step.nestedText) meta.push(step.nestedText);
 		if (step.parallel > 1) meta.push(t("workflow.parallel") + " " + step.parallel);
 		if (step.diffText) meta.push(step.diffText);
 		const children = [
@@ -1789,12 +1824,14 @@ module.exports = plugin.defineWindow((ctx) => {
 			minH: height,
 			shrink: false,
 			align: "stretch",
-			fill: "surface-2",
+			fill: selected ? "surface-2" : undefined,
+			outline: selected ? "border-strong" : undefined,
+			outlineWidth: selected ? 1 : 0,
 			radius: 6,
 			clip: true,
 			hover: "surface-3",
 			press: "surface-3",
-			onPress: () => workflowJump(s, step.id),
+			onPress: () => workflowPick(s, turnId, step.id),
 			help: step.title,
 		}, [
 			ui.box({ w: 2, h: "full", shrink: false, fill: state.color }),
@@ -1802,12 +1839,12 @@ module.exports = plugin.defineWindow((ctx) => {
 		]);
 	}
 
-	function workflowTicks(s, steps, current, width) {
+	function workflowTicks(s, steps, selectedId, width, turnId) {
 		const trace = steps.length > workflowMaxTicks ? steps.slice(-workflowMaxTicks) : steps;
 		const stripW = Math.max(80, width - 22);
 		const slot = stripW / trace.length;
 		const cells = trace.map((step, index) => {
-			const active = step.id === current.id;
+			const selected = step.id === selectedId;
 			const color = workflowColor(step.status);
 			return ui.col({
 				key: "hub-trace-tick-" + step.id,
@@ -1817,17 +1854,17 @@ module.exports = plugin.defineWindow((ctx) => {
 				align: "center",
 				gap: 2,
 				pin: { left: Math.round(index * slot), top: 0 },
-				onPress: () => workflowJump(s, step.id),
+				onPress: () => workflowPick(s, turnId, step.id),
 				help: step.title,
 			}, [
 				ui.box({
 					w: 7, h: 7, radius: 4, shrink: false,
 					fill: color,
-					opacity: active ? 1 : step.status === "pending" ? 0.35 : 0.82,
-					outline: active ? color : undefined,
-					outlineWidth: active ? 1 : 0,
+					opacity: selected ? 1 : step.status === "pending" ? 0.35 : 0.82,
+					outline: selected ? color : undefined,
+					outlineWidth: selected ? 1 : 0,
 				}),
-				txt(step.index, { size: 9, mono: true, tabular: true, color: active ? "text-strong" : "text-muted", noWrap: true }),
+				txt(step.index, { size: 9, mono: true, tabular: true, color: selected ? "text-strong" : "text-muted", noWrap: true }),
 			]);
 		});
 		return ui.box({ key: "hub-trace-ticks", w: "full", h: workflowTickHeight, minH: workflowTickHeight, shrink: false, px: 10, clip: true }, [
@@ -1836,8 +1873,9 @@ module.exports = plugin.defineWindow((ctx) => {
 		]);
 	}
 
-	function workflowRecentRow(s, step) {
+	function workflowRecentRow(s, step, turnId, selectedId) {
 		const color = workflowColor(step.status);
+		const selected = step.id === selectedId;
 		const meta = step.error ? workflowClip(step.error, 28) : step.diffText || step.meta;
 		return ui.row({
 			key: "hub-trace-recent-" + step.id,
@@ -1849,16 +1887,17 @@ module.exports = plugin.defineWindow((ctx) => {
 			align: "center",
 			px: 6,
 			radius: 4,
+			fill: selected ? "surface-2" : undefined,
 			hover: "surface-2",
 			press: "surface-3",
-			onPress: () => workflowJump(s, step.id),
+			onPress: () => workflowPick(s, turnId, step.id),
 			enter: step.pulse ? anim("fade slide-up") : undefined,
 			help: step.title,
 		}, [
-			txt(step.index, { size: 9, mono: true, tabular: true, color: "text-faint", w: 18, noWrap: true }),
+			txt(step.index, { size: 9, mono: true, tabular: true, color: selected ? "text-strong" : "text-faint", w: 18, noWrap: true }),
 			ui.box({ w: 6, h: 6, radius: 3, shrink: false, fill: color, opacity: step.status === "pending" ? 0.4 : 0.86 }),
 			txt(step.verb, { size: 9, color: "text-muted", noWrap: true }),
-			txt(step.primary, { size: 10, color: step.error ? "status-danger" : "text-strong", truncate: true, grow: 1, shrink: true, minW: 0 }),
+			txt(step.primary, { size: 10, color: step.error ? "status-danger" : selected ? "text-chrome" : "text-strong", truncate: true, grow: 1, shrink: true, minW: 0 }),
 			txt(meta, { size: 9, mono: true, tabular: true, color: step.error ? "status-danger" : "text-muted", w: 44, textAlign: "end", noWrap: true }),
 		]);
 	}
@@ -1883,17 +1922,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		]);
 	}
 
-	function workflowCollapsed(s, visible, recent, hidden, current, state, bodyH, width) {
-		const blocks = [workflowHero(s, current, state, width)];
-		if (visible.length > 1) blocks.push(workflowTicks(s, visible, current, width));
-		if (recent.length) blocks.push(ui.col({ w: "full", gap: 0 }, recent.map((step) => workflowRecentRow(s, step))));
+	function workflowCollapsed(s, visible, recent, hidden, focus, state, bodyH, width, turnId, selectedId) {
+		const blocks = [workflowHero(s, focus, state, width, turnId, !!selectedId && focus.id === selectedId)];
+		if (visible.length > 1) blocks.push(workflowTicks(s, visible, selectedId, width, turnId));
+		if (recent.length) blocks.push(ui.col({ w: "full", gap: 0 }, recent.map((step) => workflowRecentRow(s, step, turnId, selectedId))));
 		if (hidden) blocks.push(ui.row({ key: "hub-trace-earlier", w: "full", h: workflowNoteHeight, minH: workflowNoteHeight, shrink: false, align: "center" }, [
 			txt("+" + hidden + " " + t("workflow.earlier"), { size: 9, color: "text-muted", noWrap: true }),
 		]));
 		return ui.col({ key: "hub-trace-collapsed", w: "full", h: bodyH, minH: bodyH, shrink: false, px: 10, py: 6, gap: 6, clip: true }, blocks);
 	}
 
-	function workflowExpanded(s, visible, currentId, width) {
+	function workflowExpanded(s, visible, selectedId, width, turnId) {
 		const innerW = Math.max(80, width - 22);
 		const rowW = Math.max(48, innerW - 18);
 		const gap = 2;
@@ -1902,10 +1941,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		const rows = [];
 		const nodes = [];
 		for (const step of visible) {
-			const current = step.id === currentId;
+			const selected = step.id === selectedId;
 			const height = step.error ? 42 : 34;
 			const color = workflowColor(step.status);
-			const meta = step.error ? [t("workflow.failed"), step.toolNames, step.error].filter(Boolean).join(" · ") : [workflowStatusLabel(step.status), step.toolNames, step.parallel > 1 ? t("workflow.parallel") + " " + step.parallel : "", step.diffText].filter(Boolean).join(" · ");
+			const meta = step.error ? [t("workflow.failed"), step.toolNames, step.nestedText, step.error].filter(Boolean).join(" · ") : [workflowStatusLabel(step.status), step.toolNames, step.nestedText, step.parallel > 1 ? t("workflow.parallel") + " " + step.parallel : "", step.diffText].filter(Boolean).join(" · ");
 			rows.push(ui.row({
 				key: "hub-trace-step-" + step.id,
 				pin: { left: 18, top: y },
@@ -1915,20 +1954,20 @@ module.exports = plugin.defineWindow((ctx) => {
 				shrink: false,
 				align: "stretch",
 				gap: 0,
-				fill: current ? "surface-2" : undefined,
+				fill: selected ? "surface-2" : undefined,
 				radius: 4,
 				clip: true,
 				hover: "surface-2",
 				press: "surface-3",
-				onPress: () => workflowJump(s, step.id),
+				onPress: () => workflowPick(s, turnId, step.id),
 				enter: step.pulse ? anim("fade slide-up") : undefined,
 				help: step.title,
 			}, [
-				current ? ui.box({ w: 2, h: "full", shrink: false, fill: color }) : null,
+				selected ? ui.box({ w: 2, h: "full", shrink: false, fill: color }) : null,
 				ui.col({ grow: 1, minW: 0, px: 6, py: 3, gap: 1 }, [
 					ui.row({ w: "full", gap: 5, align: "center" }, [
-						txt(step.index, { size: 9, mono: true, tabular: true, color: current ? "text-strong" : "text-faint", w: 18, noWrap: true }),
-						txt(step.verb, { size: 10, weight: "medium", color: current ? "text-chrome" : "text-muted", noWrap: true }),
+						txt(step.index, { size: 9, mono: true, tabular: true, color: selected ? "text-strong" : "text-faint", w: 18, noWrap: true }),
+						txt(step.verb, { size: 10, weight: "medium", color: selected ? "text-chrome" : "text-muted", noWrap: true }),
 						txt(step.primary, { size: 10, color: step.error ? "status-danger" : "text-strong", truncate: true, grow: 1, shrink: true, minW: 0 }),
 						txt(step.meta, { size: 9, mono: true, tabular: true, color: "text-muted", w: 38, textAlign: "end", noWrap: true }),
 					]),
@@ -1937,15 +1976,15 @@ module.exports = plugin.defineWindow((ctx) => {
 			]));
 			nodes.push(ui.box({
 				key: "hub-trace-node-" + step.id,
-				pin: { left: current ? 3 : 4, top: y + 4 },
-				w: current ? 9 : 7,
-				h: current ? 9 : 7,
+				pin: { left: selected ? 3 : 4, top: y + 4 },
+				w: selected ? 9 : 7,
+				h: selected ? 9 : 7,
 				radius: 5,
 				shrink: false,
 				fill: color,
-				opacity: current ? 1 : 0.72,
-				outline: current ? color : undefined,
-				outlineWidth: current ? 1 : 0,
+				opacity: selected ? 1 : 0.72,
+				outline: selected ? color : undefined,
+				outlineWidth: selected ? 1 : 0,
 			}));
 			lastHeight = height;
 			y += height + gap;
@@ -1953,7 +1992,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		const contentH = Math.max(1, y - gap);
 		const lastY = y - gap - lastHeight;
 		const spine = ui.box({ key: "hub-trace-spine", w: 1, h: Math.max(1, lastY), shrink: false, fill: "border-weak", pin: { left: 7, top: 8 } });
-		const viewH = workflowExpandedHeight - workflowPromptHeight - 2 - workflowToggleHeight - 12;
+		const viewH = workflowExpandedHeight - 1 - workflowToggleHeight - 12;
 		return ui.col({
 			key: "hub-trace-expanded-scroll",
 			w: "full",
@@ -1999,12 +2038,24 @@ module.exports = plugin.defineWindow((ctx) => {
 		const prompt = entry.value.prompt;
 		const promptId = String(prompt?.id || visible[0]?.id || "turn");
 		const current = visible.filter((step) => step.active).pop() || visible[visible.length - 1];
+		const selectedId = workflowSelectedStep(s, promptId);
+		const selected = visible.find((step) => step.id === selectedId) || null;
+		const focus = selected || current;
 		const recent = visible.filter((step) => step.id !== current.id).slice(-workflowMaxRecent).reverse();
 		const waiting = s.status === "waiting-permission" || s.status === "waiting-question";
 		const turnError = s.status === "error";
 		const lastError = views.filter((step) => step.error).pop()?.error || "";
 		let state;
-		if (waiting) {
+		if (selected) {
+			// Inspecting an older step: the hero follows the selected step, not the live tail.
+			state = {
+				color: workflowColor(focus.status),
+				label: workflowStatusLabel(focus.status),
+				active: !!focus.active && !!s.busy,
+				hint: "",
+				error: focus.error || "",
+			};
+		} else if (waiting) {
 			state = { color: "status-warning", label: t("status." + s.status), active: false, hint: s.status === "waiting-question" ? t("workflow.waitQuestion") : t("workflow.waitPermission"), error: "" };
 		} else if (turnError || current.status === "error") {
 			state = { color: "status-danger", label: t("workflow.failed"), active: false, hint: "", error: current.error || lastError || t("workflow.turnFailed") };
@@ -2019,17 +2070,13 @@ module.exports = plugin.defineWindow((ctx) => {
 		const noteH = hidden ? workflowNoteHeight : 0;
 		const blocks = 1 + (tickH ? 1 : 0) + (recentH ? 1 : 0) + (noteH ? 1 : 0);
 		const bodyH = 12 + heroH + tickH + recentH + noteH + (blocks - 1) * 6;
-		const collapsedH = Math.max(workflowCollapsedMin, workflowPromptHeight + 2 + bodyH + workflowToggleHeight);
+		const collapsedH = Math.max(workflowCollapsedMin, bodyH + 1 + workflowToggleHeight);
 		const expanded = workflowIsExpanded(s, promptId);
-		const promptNode = workflowPrompt(s, prompt);
 		const body = expanded
-			? workflowExpanded(s, views, current.id, width)
-			: workflowCollapsed(s, visible, recent, hidden, current, state, bodyH, width);
-		const ruleTop = ui.box({ key: "hub-trace-prompt-rule", w: "full", h: 1, minH: 1, shrink: false, fill: "border-weak" });
+			? workflowExpanded(s, views, selected ? selected.id : "", width, promptId)
+			: workflowCollapsed(s, visible, recent, hidden, focus, state, bodyH, width, promptId, selected ? selected.id : "");
 		const ruleBottom = ui.box({ key: "hub-trace-toggle-rule", w: "full", h: 1, minH: 1, shrink: false, fill: "border-weak" });
 		const frame = workflowFrame(s, expanded ? workflowExpandedHeight : collapsedH, ui.col({ w: "full", h: "full", gap: 0, clip: true }, [
-			promptNode,
-			ruleTop,
 			body,
 			ruleBottom,
 			workflowToggle(s, promptId, expanded),

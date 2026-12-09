@@ -98,7 +98,11 @@ const workflowRows = [
 				{ content: "Mirror todos", status: "in_progress" },
 				{ content: "Write harness", status: "pending" },
 			] } }, time: { ran: t0 + 3100, completed: t0 + 3200 } },
-			{ type: "tool", name: "execute", state: { status: "running", input: { command: "sleep 20" } }, time: { ran: t0 + 3150 } },
+			{ type: "tool", name: "execute", state: { status: "running", input: { command: "sleep 20" }, metadata: { toolCalls: [
+				{ tool: "shell", status: "completed", input: { command: "npm run build" } },
+				{ tool: "skill", status: "completed", input: { name: "guizang-ppt-skill" } },
+				{ tool: "magpie.call_tool", status: "completed", input: { name: "agentmemory__memory_recall" } },
+			] } }, time: { ran: t0 + 3150 } },
 		],
 	},
 	{
@@ -349,15 +353,43 @@ async function settle(rounds) {
 	const workflowTicks = [];
 	let workflowPrompt = null;
 	let workflowToggle = null;
+	let workflowHero = null;
 	walk(panel, (node) => {
 		const key = String(node.props?.key || "");
 		if (key.indexOf("hub-trace-tick-") === 0) workflowTicks.push(node);
 		if (key === "hub-workflow-prompt") workflowPrompt = node;
 		if (key === "hub-trace-toggle") workflowToggle = node;
+		if (key === "hub-trace-hero") workflowHero = node;
 	});
+	const tickOutline = (node) => node && node.children && node.children[0] && node.children[0].props && node.children[0].props.outlineWidth;
 	check("workflow groups tools by assistant message", workflowTicks.length === 3, String(workflowTicks.length));
-	check("workflow anchors the current prompt", !!workflowPrompt && texts(workflowPrompt).includes("first request"), workflowPrompt && texts(workflowPrompt));
+	check("workflow drops the conversation row", workflowPrompt === null);
+	check("workflow starts with nothing selected", workflowTicks.every((node) => tickOutline(node) === 0), JSON.stringify(workflowTicks.map(tickOutline)));
+	check("workflow points the hero at the latest step", !!workflowHero && texts(workflowHero).includes("Step 03"), workflowHero && texts(workflowHero));
+	check("workflow hero is unstyled by default", !!workflowHero && !workflowHero.props.fill && workflowHero.props.outlineWidth === 0, workflowHero && JSON.stringify([workflowHero.props.fill, workflowHero.props.outlineWidth]));
+	check("workflow does not fail a running step whose nested calls succeeded", !!workflowHero && texts(workflowHero).includes("Running") && !texts(workflowHero).includes("Failed"), workflowHero && texts(workflowHero));
+	workflowTicks[0].props.onPress();
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	let pickedHero = null;
+	const pickedTicks = [];
+	walk(panel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key === "hub-trace-hero") pickedHero = node;
+		if (key.indexOf("hub-trace-tick-") === 0) pickedTicks.push(node);
+	});
+	check("clicking a step selects it", !!pickedHero && texts(pickedHero).includes("Step 01") && pickedHero.props.fill === "surface-2" && tickOutline(pickedTicks[0]) === 1, (pickedHero && texts(pickedHero)) + " / " + (pickedHero && pickedHero.props.fill) + " / " + tickOutline(pickedTicks[0]));
+	pickedTicks[0].props.onPress();
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	let clearedHero = null;
+	const clearedTicks = [];
+	walk(panel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key === "hub-trace-hero") clearedHero = node;
+		if (key.indexOf("hub-trace-tick-") === 0) clearedTicks.push(node);
+	});
+	check("clicking the selected step clears it", !!clearedHero && texts(clearedHero).includes("Step 03") && !clearedHero.props.fill && clearedTicks.every((node) => tickOutline(node) === 0), (clearedHero && texts(clearedHero)) + " / " + (clearedHero && clearedHero.props.fill) + " / " + JSON.stringify(clearedTicks.map(tickOutline)));
 	check("workflow labels calls by their target", texts(panel).includes("init.js") && texts(panel).includes("npm test") && texts(panel).includes("panel.jsx"), texts(panel));
+	check("workflow shows nested shell, skill and MCP calls", texts(panel).includes("npm run build") && texts(panel).includes("guizang-ppt-skill") && texts(panel).includes("agentmemory__memory_recall"), texts(panel));
 	check("workflow shows parallel calls", texts(panel).includes("parallel 2"), texts(panel));
 	check("workflow surfaces tool errors", texts(panel).includes("No files matched"), texts(panel));
 	check("workflow surfaces file diffs", texts(panel).includes("+8") && texts(panel).includes("−6"), texts(panel));
@@ -373,20 +405,36 @@ async function settle(rounds) {
 		if (key === "hub-trace-expanded-scroll") expandedScroll = node;
 	});
 	check("workflow expands every step", expandedSteps.length === 3, String(expandedSteps.length));
+	check("expanded workflow starts unselected", expandedSteps.every((node) => !node.props.fill), JSON.stringify(expandedSteps.map((node) => node.props.fill)));
 	check("expanded workflow keeps the current step in view", !!expandedScroll && expandedScroll.props.stickBottom === true);
-	check("expanded workflow keeps every call", texts(panel).includes("todowrite") && texts(panel).includes("execute") && texts(panel).includes("grep"), texts(panel));
+	check("expanded workflow keeps every call", texts(panel).includes("todowrite") && texts(panel).includes("execute") && texts(panel).includes("grep") && texts(panel).includes("magpie.call_tool"), texts(panel));
+	expandedSteps[1].props.onPress();
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	let expandedPickedHero = null;
+	const pickedRows = [];
+	walk(panel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key === "hub-trace-hero") expandedPickedHero = node;
+		if (key.indexOf("hub-trace-step-") === 0) pickedRows.push(node);
+	});
+	check("clicking an expanded step selects it", pickedRows[1].props.key === "hub-trace-step-msg_w2" && pickedRows[1].props.fill === "surface-2", JSON.stringify(pickedRows.map((node) => [node.props.key, node.props.fill])));
+	pickedRows[1].props.onPress();
+	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	const clearedRows = [];
+	walk(panel, (node) => { if (String(node.props?.key || "").indexOf("hub-trace-step-") === 0) clearedRows.push(node); });
+	check("clicking an expanded step again clears it", clearedRows.every((node) => !node.props.fill), JSON.stringify(clearedRows.map((node) => node.props.fill)));
 	panelSpec.render(null, { sessionId: "ses_idle", width: 320 });
 	panelSpec.render(null, { sessionId: "ses_error", width: 320 });
 	panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
 	await settle(8);
 	const idlePanel = panelSpec.render(null, { sessionId: "ses_idle", width: 320 });
-	check("idle workflow shows the finished turn", texts(idlePanel).includes("idle request") && texts(idlePanel).includes("Done"), texts(idlePanel));
+	check("idle workflow shows the finished step", texts(idlePanel).includes("README.md") && texts(idlePanel).includes("Done"), texts(idlePanel));
 	check("idle workflow does not claim to be running", !texts(idlePanel).includes("Running"), texts(idlePanel));
 	const errorPanel = panelSpec.render(null, { sessionId: "ses_error", width: 320 });
-	check("failed turn names the failure", texts(errorPanel).includes("broken request") && texts(errorPanel).includes("Failed"), texts(errorPanel));
+	check("failed turn names the failure", texts(errorPanel).includes("npm test") && texts(errorPanel).includes("Failed"), texts(errorPanel));
 	check("failed turn keeps the tool error", texts(errorPanel).includes("Command failed: exit 1"), texts(errorPanel));
 	const waitPanel = panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
-	check("waiting turn asks for permission", texts(waitPanel).includes("permission request") && texts(waitPanel).includes("Waiting for permission"), texts(waitPanel));
+	check("waiting turn asks for permission", texts(waitPanel).includes("rm -rf build") && texts(waitPanel).includes("Waiting for permission"), texts(waitPanel));
 	check("waiting turn is not drawn as running", !texts(waitPanel).includes("Running"), texts(waitPanel));
 	check("panel shows context make-up", texts(panel).includes("last step") && texts(panel).includes("Cache"), texts(panel));
 	check("panel shows turn timing", texts(panel).includes("this turn"), texts(panel));
