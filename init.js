@@ -11,17 +11,17 @@ try { workflowHtml = require("./workflow-bundle.js"); } catch (_) {}
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.4.1";
+const VERSION = "0.5.0";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
 
 const STATUS = {
-	idle: { key: "idle", color: "#8B949E" },
-	busy: { key: "busy", color: "#3FB950" },
-	"waiting-permission": { key: "waiting-permission", color: "#D29922" },
-	"waiting-question": { key: "waiting-question", color: "#D29922" },
-	error: { key: "error", color: "#F85149" },
+	idle: { key: "idle", color: "text-muted" },
+	busy: { key: "busy", color: "status-success" },
+	"waiting-permission": { key: "waiting-permission", color: "status-warning" },
+	"waiting-question": { key: "waiting-question", color: "status-warning" },
+	error: { key: "error", color: "status-danger" },
 };
 
 const ACCENTS = [
@@ -133,6 +133,20 @@ const STR = {
 		"u.justNow": "updated just now",
 		"u.updated": "updated",
 		"u.ago": "ago",
+		"sec.motion": "Motion",
+		"row.motion": "Motion",
+		"row.motionDesc": "Full adds movement to state changes; quiet keeps only layout; off is still.",
+		"motion.full": "Full",
+		"motion.quiet": "Quiet",
+		"motion.off": "Off",
+		"context.lastStep": "last step",
+		"context.cache": "Cache",
+		"context.input": "Input",
+		"context.output": "Output",
+		"turn.this": "this turn",
+		"turn.last": "last turn",
+		"changes.all": "Show all",
+		"agents.more": "more",
 	},
 	zh: {
 		"status.idle": "空闲",
@@ -232,6 +246,20 @@ const STR = {
 		"u.justNow": "刚刚更新",
 		"u.updated": "更新于",
 		"u.ago": "前",
+		"sec.motion": "动效",
+		"row.motion": "动效",
+		"row.motionDesc": "完整跟随状态变化；克制只保留布局过渡；关闭则完全静止。",
+		"motion.full": "完整",
+		"motion.quiet": "克制",
+		"motion.off": "关闭",
+		"context.lastStep": "上一步",
+		"context.cache": "缓存",
+		"context.input": "输入",
+		"context.output": "输出",
+		"turn.this": "本轮",
+		"turn.last": "上一轮",
+		"changes.all": "展开全部",
+		"agents.more": "个更多",
 	},
 };
 
@@ -256,6 +284,7 @@ const DEFAULTS = {
 	chime: true,
 	keepAwake: true,
 	showTitle: true,
+	motion: "full",
 };
 
 module.exports = plugin.defineWindow((ctx) => {
@@ -344,6 +373,17 @@ module.exports = plugin.defineWindow((ctx) => {
 		return ui.text(value, out);
 	}
 
+	function metric(value, text, props) {
+		const p = props || {};
+		return ui.metric(Object.assign({}, p, {
+			value: Number(value) || 0,
+			text: text,
+			size: fs(p.size || 10),
+			tabular: true,
+			animate: numAnimate(),
+		}));
+	}
+
 	function now() {
 		try {
 			const v = Number(system.Now());
@@ -351,6 +391,45 @@ module.exports = plugin.defineWindow((ctx) => {
 		} catch (_) {
 			return Date.now();
 		}
+	}
+
+	// Semantic tokens let the canvas follow the app theme; the fallbacks only matter on a
+	// host whose Theme service cannot resolve one.
+	function themeColor(value, fallback) {
+		try {
+			const resolved = theme?.Resolve?.(value);
+			if (typeof resolved === "string" && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(resolved)) return resolved;
+		} catch (_) {}
+		if (typeof value === "string" && /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(value)) return value;
+		return fallback;
+	}
+
+	// Theme tokens may carry alpha; a panel that lets the chat wallpaper through is unreadable.
+	function solidColor(value, fallback) {
+		return themeColor(value, fallback).slice(0, 7);
+	}
+
+	// The host owns reduced motion; the preference only narrows what is left. Quiet keeps
+	// the layout transition, off removes every authored transition.
+	function motionLevel() {
+		const p = conf().motion;
+		if (p === "off") return "off";
+		try {
+			if (app?.ReducedMotion?.()) return "quiet";
+		} catch (_) {}
+		return p === "quiet" ? "quiet" : "full";
+	}
+
+	function anim(parts) {
+		return motionLevel() === "full" ? parts : undefined;
+	}
+
+	function numAnimate() {
+		return motionLevel() === "full";
+	}
+
+	function layoutOn() {
+		return motionLevel() !== "off";
 	}
 
 	// npm is only the distribution channel: Rune installs folder plugins, so this module can
@@ -603,8 +682,8 @@ module.exports = plugin.defineWindow((ctx) => {
 		return ui.box({ w: "full", h: 1, fill: "border-weak" });
 	}
 
-	function dot(color) {
-		return ui.box({ key: "dot-" + color, w: 6, h: 6, radius: 3, fill: color });
+	function dot(color, props) {
+		return ui.box(Object.assign({ key: "dot-" + color, w: 6, h: 6, radius: 3, fill: color }, props || {}));
 	}
 
 	function fact(label, value) {
@@ -637,6 +716,34 @@ module.exports = plugin.defineWindow((ctx) => {
 			);
 		}
 		return ui.row({ gap: 1, align: "center" }, cells);
+	}
+
+	// One hairline between figures: a 1px box, not a text glyph, so it stays crisp and
+	// never inherits the monospace grid.
+	function divider(key) {
+		return ui.box({ key: key || "hub-div", w: 1, h: 12, shrink: false, fill: "border-weak" });
+	}
+
+	// A section opens with a 9px label, a hairline and an optional right-hand figure.
+	function section(title, right) {
+		return ui.row({ w: "full", gap: 8, align: "center" }, [
+			txt(title, { size: 9, tracking: 1, color: "text-weak", noWrap: true }),
+			ui.box({ key: "hub-section-rule-" + String(title), h: 1, grow: 1, shrink: true, minW: 10, fill: "border-weak" }),
+			right || null,
+		]);
+	}
+
+	// Keep the folder name at the end: a head ellipsis tells the reader where they are
+	// without spending a whole line on /Users/... paths.
+	function middlePath(value, max) {
+		const path = String(value || "");
+		if (path.length <= max) return path;
+		const slash = path.lastIndexOf("/");
+		const tail = slash >= 0 ? path.slice(slash + 1) : path;
+		const room = Math.max(5, max - tail.length - 2);
+		const head = path.slice(0, room);
+		if (tail.length >= max - 2) return "…/" + tail.slice(0, Math.max(4, max - 4));
+		return head + "…/" + tail;
 	}
 
 	const rateCache = new Map();
@@ -719,7 +826,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	function fileColor(status) {
-		return { added: "#3FB950", deleted: "#F85149", renamed: "#58A6FF" }[status] || "#D29922";
+		return { added: "status-success", deleted: "status-danger", renamed: "status-info" }[status] || "status-warning";
 	}
 
 	function elapsedText(ms) {
@@ -727,6 +834,18 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (ms < 1000) return ms + " ms";
 		if (ms < 60000) return (ms / 1000).toFixed(1) + " s";
 		return duration(ms);
+	}
+
+	// The bar and the canvas caption use the compact form: 18.2s, not 18.2 s.
+	function shortElapsed(ms) {
+		if (!ms || ms < 0) return "0s";
+		if (ms < 1000) return Math.round(ms) + "ms";
+		if (ms < 60000) return (ms / 1000).toFixed(1).replace(/\.0$/, "") + "s";
+		return duration(ms);
+	}
+
+	function agoText(ms) {
+		return shortElapsed(ms) + (lang() === "zh" ? t("u.ago") : " " + t("u.ago"));
 	}
 
 	// Receipts are per assistant message; a round's figures are the sum of its replies.
@@ -805,7 +924,7 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (r.tok) bits.push(compact(r.tok) + " " + t("receipt.tok"));
 		if (r.ms) bits.push(elapsedText(r.ms));
 		if (!bits.length) return null;
-		return ui.row({ key: "hub-receipt-" + props.messageId, w: "full", gap: 6, align: "center", py: 1 }, [
+		return ui.row({ key: "hub-receipt-" + props.messageId, w: "full", gap: 6, align: "center", py: 1, enter: anim("fade slide-up"), exit: anim("fade") }, [
 			txt("↳", { size: 9, color: "text-faint", noWrap: true }),
 			txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, noWrap: true }),
 		]);
@@ -895,8 +1014,29 @@ module.exports = plugin.defineWindow((ctx) => {
 		const prior = turnState.get(session.id);
 		const busy = busyOf(session);
 		const updated = session.updated || 0;
-		if (prior && prior.busy && !busy) finishTurn(session);
-		turnState.set(session.id, { busy, updated, status: session.status });
+		let start = prior ? prior.start || 0 : 0;
+		let lastMs = prior ? prior.lastMs || 0 : 0;
+		if (prior && prior.busy && !busy) {
+			finishTurn(session);
+			if (prior.start) lastMs = Math.max(0, now() - prior.start);
+			start = 0;
+		} else if (busy && !start) {
+			start = now();
+		}
+		turnState.set(session.id, { busy, updated, status: session.status, start, lastMs });
+	}
+
+	// The bar reports turn time, not session age: the current turn while one runs, the
+	// last one afterwards. Both come from the same watch, so they do not drift apart.
+	function turnTiming(s) {
+		const st = s && s.id ? turnState.get(s.id) : null;
+		const busy = s && busyOf(s);
+		if (busy) {
+			const start = st && st.start ? st.start : now();
+			return { value: Math.max(0, now() - start) / 1000, text: t("turn.this") + " " + shortElapsed(now() - start) };
+		}
+		if (st && st.lastMs) return { value: st.lastMs / 1000, text: t("turn.last") + " " + shortElapsed(st.lastMs) };
+		return null;
 	}
 
 	let powerLock = null;
@@ -927,76 +1067,69 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	function renderBarInner(props) {
 		const s = pick(props ? props.sessionId : undefined);
-		if (!s) {
-			return null;
-		}
+		if (!s) return null;
 		const status = statusOf(s);
 		const model = modelOf(s);
 		const total = usageOf(s);
 		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
 		const color = pct === null ? "text-faint" : percentColor(pct);
-		const sep = () => txt("│", { size: 10, color: "#8B949E" });
+		const waiting = status.key.indexOf("waiting-") === 0;
+		const timing = turnTiming(s);
 
 		const parts = [
-			dot(status.color),
-			txt(t("status." + status.key), { size: 10, weight: "medium", color: status.color, noWrap: true }),
-			sep(),
+			ui.row(
+				Object.assign(
+					{ key: "hub-bar-status", gap: 4, align: "center", px: waiting ? 5 : 0, py: 1, radius: 3 },
+					waiting ? { fill: "status-warning-bg" } : {},
+				),
+				[
+					dot(status.color, s.busy ? { loop: anim("blink:2:0.35") } : null),
+					txt(t("status." + status.key), { size: 10, weight: "medium", color: status.color, noWrap: true }),
+				],
+			),
+			divider("hub-div-status"),
 			txt(model.name, {
 				size: 10,
 				mono: true,
 				color: "text-muted",
 				noWrap: true,
 				truncate: true,
-				maxW: 220,
+				maxW: 190,
 				shrink: true,
 				minW: 0,
 			}),
-			sep(),
-			txt(pct === null ? t("context") + " —" : t("context") + " " + Math.round(pct) + "%", {
-				size: 10,
-				mono: true,
-				tabular: true,
-				color: pct === null ? "text-faint" : color,
-				noWrap: true,
+			divider("hub-div-model"),
+			txt(t("context"), { size: 9, color: "text-weak", noWrap: true }),
+			metric(pct === null ? 0 : pct, pct === null ? "—" : Math.round(pct) + "%", {
+				minW: 30,
+				color: color,
+				w: 30,
 			}),
 		];
 		if (pct !== null) parts.push(segmentBar(pct, color, 10, 5));
-		parts.push(sep());
+		parts.push(divider("hub-div-context"));
 		const rate = rateOf(s);
 		parts.push(
-			txt(rate === null ? "— tok/s" : i18n.Number(rate, { maxFraction: 1 }) + " tok/s", {
-				size: 10,
-				mono: true,
-				tabular: true,
+			metric(rate === null ? 0 : rate, rate === null ? "— tok/s" : i18n.Number(rate, { maxFraction: 1 }) + " tok/s", {
+				minW: 64,
+				w: 64,
 				color: rate === null ? "text-faint" : "text-muted",
-				noWrap: true,
 			}),
 		);
-		parts.push(sep());
-		parts.push(txt(money(s.cost || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }));
-		parts.push(sep());
-		parts.push(txt(t("messages") + " " + String(s.messages || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }));
+		parts.push(divider("hub-div-rate"));
+		parts.push(metric(s.cost || 0, money(s.cost || 0), { minW: 56, w: 56, color: "text-muted" }));
 		const chg = conf().showChanges ? changesOf(s) : null;
 		if (chg) {
-			parts.push(sep());
+			parts.push(divider("hub-div-cost"));
 			parts.push(ui.row({ key: "hub-bar-changes", gap: 5, align: "center", px: 2, radius: 3, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
-				txt(String(chg.summary.files || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true }),
-				txt("+" + (chg.summary.added || 0), { size: 10, mono: true, tabular: true, color: "#3FB950", noWrap: true }),
-				txt("−" + (chg.summary.removed || 0), { size: 10, mono: true, tabular: true, color: "#F85149", noWrap: true }),
+				txt(String(chg.summary.files || 0), { size: 10, mono: true, tabular: true, color: "text-muted", noWrap: true, w: 18, textAlign: "end" }),
+				txt("+" + (chg.summary.added || 0), { size: 10, mono: true, tabular: true, color: "status-success", noWrap: true, w: 30, textAlign: "end" }),
+				txt("−" + (chg.summary.removed || 0), { size: 10, mono: true, tabular: true, color: "status-danger", noWrap: true, w: 30, textAlign: "end" }),
 			]));
 		}
 		parts.push(ui.spacer());
-		parts.push(
-			txt(duration(now() - (s.created || s.updated || now())), {
-				size: 9,
-				mono: true,
-				tabular: true,
-				color: "text-faint",
-				noWrap: true,
-			}),
-		);
-
-		return ui.row({ w: "full", h: 26, px: 12, gap: 7, align: "center", clip: true }, parts);
+		if (timing) parts.push(metric(timing.value, timing.text, { minW: 82, w: 82, color: "text-faint", size: 9 }));
+		return ui.row({ w: "full", h: 26, px: 12, gap: 8, align: "center", clip: true }, parts);
 	}
 
 	function renderBar(props) {
@@ -1097,7 +1230,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	const workflowCache = new Map();
 	const workflowImage = {};
 	const workflowEmbed = { retryAt: 0 };
-	const workflowColors = { streaming: "#8B949E", running: "#D29922", completed: "#3FB950", error: "#F85149" };
+	const workflowColors = { streaming: "status-warning", running: "status-warning", completed: "status-success", error: "status-danger" };
 
 	async function loadWorkflow(s) {
 		const calls = [];
@@ -1181,8 +1314,15 @@ module.exports = plugin.defineWindow((ctx) => {
 		return entry;
 	}
 
-	const workflowHeight = 200;
-	const workflowNodeWidth = 104;
+	// Viewport heights: a single row is a caption, every extra level adds 64, and the
+	// canvas never grows past 240 so it cannot push the directory off the panel.
+	const workflowMinHeight = 168;
+	const workflowMaxHeight = 240;
+	const workflowTop = 96;
+	const workflowStep = 64;
+	const workflowNodeWidth = 120;
+	const workflowLoneWidth = 150;
+	const workflowFallback = { idle: "#8B949E", streaming: "#D29922", running: "#D29922", completed: "#3FB950", error: "#F85149" };
 	const workflowRootIcon = {
 		inner: "M180 240H60V120H180V240Z",
 		code: "M180 60H60V240H180V60ZM240 300H0V0H240V300Z",
@@ -1197,50 +1337,88 @@ module.exports = plugin.defineWindow((ctx) => {
 		{ tools: /^(task|subagent|agent|todo|todowrite|todoread)(_|$)/, icon: "M12 5v4m-6 5v-3h12v3m-6-5v5M4 15h4v4H4zm6 0h4v4h-4zm6 0h4v4h-4z" },
 	];
 
-	function workflowGeometry(rows, width, background) {
+	function workflowLevels(count, columns) {
+		return Math.max(1, Math.ceil(count / Math.max(1, columns)));
+	}
+
+	function workflowContentHeight(levels) {
+		return workflowTop + levels * workflowStep + 8;
+	}
+
+	function workflowViewportHeight(levels) {
+		return Math.min(workflowMaxHeight, workflowMinHeight + (levels - 1) * workflowStep);
+	}
+
+	function workflowGeometry(rows, width, fill, height, accent) {
 		const center = width / 2;
 		const branches = rows.map((row) => {
-			const path = row.path;
 			const returned = row.status === "completed" || row.status === "error";
-			return `<path d="${path}" fill="none" stroke="${row.color}" stroke-opacity="${row.active ? 0.9 : 0.52}"${returned ? ' stroke-dasharray="3 5"' : ''}/>`;
+			return '<path d="' + row.path + '" fill="none" stroke="' + row.color + '" stroke-opacity="' + (row.active ? 0.9 : 0.52) + '"' + (returned ? ' stroke-dasharray="3 5"' : '') + '/>';
 		}).join('');
 		const icons = rows.map((row) => {
 			const w = row.w || workflowNodeWidth;
-			const bounds = `x="${row.left}" y="${row.top}" width="${w}" height="56" rx="7"`;
-			return `<rect ${bounds} fill="${background}"/><rect ${bounds} fill="${row.color}" fill-opacity=".07" stroke="${row.color}" stroke-opacity=".32"/><path d="${row.icon}" transform="translate(${row.left + (w - 18) / 2} ${row.top + 5}) scale(.75)" fill="none" stroke="${row.color}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>`;
+			const bounds = 'x="' + row.left + '" y="' + row.top + '" width="' + w + '" height="56" rx="7"';
+			return '<rect ' + bounds + ' fill="' + fill + '"/><rect ' + bounds + ' fill="' + row.color + '" fill-opacity=".07" stroke="' + row.color + '" stroke-opacity=".32"/><path d="' + row.icon + '" transform="translate(' + (row.left + (w - 18) / 2) + ' ' + (row.top + 5) + ') scale(.75)" fill="none" stroke="' + row.color + '" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
 		}).join('');
-		return branches + icons + `<g transform="translate(${center - 8} 6) scale(.0666667)" fill="#6688BD"><path d="${workflowRootIcon.inner}" opacity=".42"/><path d="${workflowRootIcon.code}"/></g>`;
+		return branches + icons + '<g transform="translate(' + (center - 8) + ' 6) scale(.0666667)" fill="' + accent + '"><path d="' + workflowRootIcon.inner + '" opacity=".42"/><path d="' + workflowRootIcon.code + '"/></g>';
 	}
 
-	function workflowGraph(rows, zh, scope, revision, availableWidth) {
-		// A lone call gets a wider card: the old 104px node left most of the canvas empty.
-		const nodeWidth = rows.length === 1 ? 150 : workflowNodeWidth;
-		const gap = rows.length === 1 ? 166 : 120;
-		const columns = Math.min(3, rows.length, Math.max(1, Math.floor((availableWidth - 16) / gap)));
-		const width = columns * gap + 16;
+	function workflowFrame(s, height, child) {
+		return ui.box({
+			key: "hub-workflow-frame",
+			w: "full",
+			h: height,
+			minH: height,
+			shrink: false,
+			fill: solidColor("surface-1", "#161b22"),
+			border: "border-weak",
+			borderWidth: 1,
+			radius: 8,
+			clip: true,
+			enter: anim("fade"),
+			layout: layoutOn(),
+			exit: anim("fade"),
+		}, [
+			ui.box({ w: "full", h: "full", opacity: s.busy ? 1 : 0.82 }, [child]),
+		]);
+	}
+
+	// The embed keeps the viewport it was created with; every fit affordance lives inside
+	// React Flow, and the native frame only carries the background, the border and the height.
+	function workflowGraph(s, rows, zh, scope, revision, availableWidth) {
+		const nodeWidth = rows.length === 1 ? workflowLoneWidth : workflowNodeWidth;
+		const gap = nodeWidth + 16;
+		const width = Math.max(160, availableWidth || 280);
+		const columns = Math.max(1, Math.min(3, rows.length, Math.floor(width / gap)));
+		const levels = workflowLevels(rows.length, columns);
+		const contentHeight = workflowContentHeight(levels);
+		const viewportHeight = workflowViewportHeight(levels);
 		const center = width / 2;
-		const height = Math.max(workflowHeight, 88 + Math.ceil(rows.length / columns) * 70);
 		const entries = rows.map((row, index) => {
 			const level = Math.floor(index / columns);
-			const left = 16 + (index % columns) * gap;
-			const top = 96 + level * 70;
+			const left = center + ((index % columns) - (columns - 1) / 2) * gap - nodeWidth / 2;
+			const top = workflowTop + level * workflowStep;
 			const x = left + nodeWidth / 2;
 			const bend = (56 + top) / 2;
-			const path = `M${center} 56 C${center} ${bend} ${x} ${bend} ${x} ${top}`;
-			const reverse = `M${x} ${top} C${x} ${bend} ${center} ${bend} ${center} 56`;
+			const path = "M" + center + " 56 C" + center + " " + bend + " " + x + " " + bend + " " + x + " " + top;
+			const reverse = "M" + x + " " + top + " C" + x + " " + bend + " " + center + " " + bend + " " + center + " 56";
 			return { ...row, left, top, path, reverse, w: nodeWidth };
 		});
 		const rootLabel = "OpenCode";
 		const dark = !!theme?.IsDark?.();
-		const resolved = theme?.Resolve?.("bg-base");
-		const background = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(resolved)
-			? resolved.slice(0, 7)
-			: dark ? "#202020" : "#ffffff";
+		const background = solidColor("surface-1", dark ? "#161b22" : "#f6f8fa");
+		const surface = themeColor("surface-2", dark ? "#21262d" : "#ffffff");
+		const border = themeColor("border-weak", dark ? "#30363d" : "#d0d7de");
+		const grid = themeColor("border-weak", dark ? "#30363d" : "#d8dee4");
+		const textStrong = themeColor("text-strong", dark ? "#e6edf3" : "#1f2328");
+		const textMuted = themeColor("text-muted", dark ? "#8b949e" : "#656d76");
+		const accent = themeColor("accent", "#58A6FF");
 		const payload = {
 			type: "hub-workflow", scope, revision, label: rootLabel, rootIcon: workflowRootIcon,
 			description: zh ? "工具调用分支" : "Tool call branches",
-			reduced: !!app?.ReducedMotion?.(), dark, background,
-			rows: entries, layout: { nodeWidth, width },
+			reduced: motionLevel() !== "full", dark, background, surface, border, grid, textStrong, textMuted, accent,
+			rows: entries,
+			layout: { nodeWidth, width, gap, columns, top: workflowTop, step: workflowStep, contentHeight, viewportHeight },
 		};
 		if (workflowHtml && embeds?.Available()) {
 			const state = workflowEmbed.id && embeds.State(workflowEmbed.id);
@@ -1248,17 +1426,19 @@ module.exports = plugin.defineWindow((ctx) => {
 				const stamp = JSON.stringify(payload);
 				if (workflowEmbed.renderedScope === scope) {
 					if (workflowEmbed.stamp !== stamp && embeds.PostMessage(workflowEmbed.id, payload)) workflowEmbed.stamp = stamp;
-					return ui.col({ w: "full", h: workflowHeight, minH: workflowHeight, shrink: false, clip: true }, [ui.embed({ w: "full", h: "full", embed: workflowEmbed.id })]);
+					return workflowFrame(s, viewportHeight, ui.embed({ w: "full", h: "full", embed: workflowEmbed.id }));
 				}
 				if (embeds.EvalAsync && !workflowEmbed.checking && now() >= (workflowEmbed.checkAfter || 0)) {
 					const id = workflowEmbed.id;
 					workflowEmbed.checking = true;
 					task.spawn(async () => {
 						try {
-							const mounted = await embeds.EvalAsync(id, `(() => {
-								window.dispatchEvent(new CustomEvent('opencode:message', { detail: ${stamp} }));
-								return !!document.querySelector('.react-flow');
-							})()`);
+							const mounted = await embeds.EvalAsync(id, [
+								"(() => {",
+								"window.dispatchEvent(new CustomEvent('opencode:message', { detail: " + stamp + " }));",
+								"return !!document.querySelector('.react-flow');",
+								"})()",
+							].join("\n"));
 							if (mounted && workflowEmbed.id === id) {
 								workflowEmbed.renderedScope = scope;
 								workflowEmbed.stamp = stamp;
@@ -1285,7 +1465,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					workflowEmbed.pending = true;
 					task.spawn(async () => {
 						try {
-							const id = await embeds.CreateAsync({ html: workflowHtml, width: 280, height: workflowHeight, backgroundColor: "bg-base" });
+							const id = await embeds.CreateAsync({ html: workflowHtml, width: Math.max(240, Math.round(width)), height: viewportHeight, backgroundColor: background });
 							if (stopped) embeds.Close(id);
 							else workflowEmbed.id = id;
 						} catch (_) {
@@ -1298,59 +1478,65 @@ module.exports = plugin.defineWindow((ctx) => {
 				}
 			}
 		}
-		const geometry = workflowGeometry(entries, width, background);
+		const geometry = workflowGeometry(entries, width, surface, contentHeight, accent);
 		if (workflowImage.geometry !== geometry) {
 			if (workflowImage.id) images.Release(workflowImage.id);
 			workflowImage.geometry = geometry;
-			workflowImage.id = images?.FromSvg(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${geometry}</svg>`);
+			workflowImage.id = images?.FromSvg('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + contentHeight + '">' + geometry + '</svg>');
 		}
-		return ui.col({ w: "full", gap: 4 }, [
-			txt(zh ? "静态预览" : "Static preview", { size: 9, color: "text-faint" }),
-			ui.col({ w: "full", h: workflowHeight, minH: workflowHeight, shrink: false, scrollY: true, clip: true, align: "center" }, [
-				ui.box({ w: width, minW: width, h: height, shrink: false }, [
-					workflowImage.id ? ui.image({ image: workflowImage.id, w: width, h: height }) : null,
-					ui.row({ w: width, justify: "center", pin: { left: 0, top: 29 } }, [
-						txt(rootLabel, { color: "text-muted", size: 9 }),
-					]),
-					...entries.map((row) => ui.col({ w: row.w || workflowNodeWidth, pin: { left: row.left, top: row.top + 24 }, px: 4, align: "center", gap: 2 }, [
-						txt(row.name, { size: 10, truncate: true, w: "full", textAlign: "center" }),
-						txt(row.detail, { size: 9, color: row.color, noWrap: true }),
-					])),
+		const staticGraph = ui.col({ w: "full", h: "full", scrollY: contentHeight > viewportHeight, clip: true, align: "center" }, [
+			ui.box({ w: width, minW: width, h: contentHeight, shrink: false }, [
+				workflowImage.id ? ui.image({ image: workflowImage.id, w: width, h: contentHeight }) : null,
+				ui.row({ w: width, justify: "center", pin: { left: 0, top: 29 } }, [
+					txt(rootLabel, { color: "text-muted", size: 9 }),
 				]),
+				...entries.map((row) => ui.col({ w: row.w || workflowNodeWidth, pin: { left: row.left, top: row.top + 24 }, px: 4, align: "center", gap: 2 }, [
+					txt(row.name, { size: 10, truncate: true, w: "full", textAlign: "center" }),
+					txt(row.detail, { size: 9, color: row.colorToken || "text-faint", noWrap: true }),
+				])),
 			]),
 		]);
+		return workflowFrame(s, viewportHeight, staticGraph);
 	}
 
 	function renderWorkflow(s, width) {
 		const zh = lang() === "zh";
 		const entry = workflowFor(s);
 		const { prompt, calls = [] } = entry.value || {};
-		const title = txt(zh ? "任务工作流" : "Workflow", { size: 10, color: "text-weak" });
+		const timing = s.updated && !s.busy ? t("turn.last") + " · " + agoText(now() - s.updated) : s.busy ? t("turn.this") : null;
+		const title = section(zh ? "任务工作流" : "Workflow", timing ? txt(timing, { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }) : null);
 		if (entry.error || !entry.value || !calls.length) {
 			const message = entry.error ? (zh ? "暂时无法读取工具调用" : "Tool calls unavailable")
 				: entry.value ? (zh ? "本轮暂无工具调用" : "No tool calls this turn") : (zh ? "正在读取工具调用…" : "Loading tool calls…");
-			return ui.col({ w: "full", gap: 6 }, [title, txt(message, { size: 10, color: "text-faint" })]);
+			return ui.col({ w: "full", gap: 6 }, [
+				title,
+				workflowFrame(s, workflowMinHeight, ui.col({ w: "full", h: "full", justify: "center", align: "center" }, [
+					txt(message, { size: 10, color: "text-faint" }),
+				])),
+			]);
 		}
 		const states = zh ? { streaming: "接收参数", running: "运行中", completed: "完成", error: "失败" }
 			: { streaming: "Receiving", running: "Running", completed: "Done", error: "Failed" };
 		const rows = calls.map((call, index) => {
 			const { ran, completed } = call.time || {};
 			const elapsed = Number.isFinite(ran) && Number.isFinite(completed) && completed >= ran ? completed - ran : null;
-			const timing = elapsed === null ? "" : elapsed < 1000 ? ` · ${elapsed} ms` : ` · ${(elapsed / 1000).toFixed(1)} s`;
+			const timingText = elapsed === null ? "" : elapsed < 1000 ? " · " + elapsed + " ms" : " · " + (elapsed / 1000).toFixed(1) + " s";
+			const token = Object.hasOwn(workflowColors, call.status) ? workflowColors[call.status] : "text-muted";
 			return {
-				id: `call-${call.id || index}`,
+				id: "call-" + (call.id || index),
 				name: call.name,
 				icon: call.icon,
 				status: call.status,
 				pulse: call.pulse,
-				color: Object.hasOwn(workflowColors, call.status) ? workflowColors[call.status] : "#8B949E",
+				colorToken: token,
+				color: themeColor(token, workflowFallback[call.status] || workflowFallback.idle),
 				active: s.busy && (call.status === "running" || call.status === "streaming"),
-				detail: (Object.hasOwn(states, call.status) ? states[call.status] : "—") + timing,
+				detail: (Object.hasOwn(states, call.status) ? states[call.status] : "—") + timingText,
 			};
 		});
 		return ui.col({ w: "full", gap: 6 }, [
 			title,
-			workflowGraph(rows, zh, JSON.stringify([s.serverId, s.id, prompt?.id]), entry.revision, width),
+			workflowGraph(s, rows, zh, JSON.stringify([s.serverId, s.id, prompt?.id]), entry.revision, width),
 		]);
 	}
 
@@ -1358,48 +1544,57 @@ module.exports = plugin.defineWindow((ctx) => {
 	let diffDoc = null;
 	let diffDialogRef = null;
 
-	function renderTodos(s) {
+	function renderTodos(s, width) {
 		const entry = workflowFor(s);
 		const todos = entry.value?.todos;
 		if (!todos || !todos.length) return null;
 		const done = todos.filter((item) => item.status === "completed").length;
+		const pct = todos.length ? done / todos.length : 0;
+		const barW = Math.max(40, Math.round(width || 280));
+		const filled = Math.round(barW * pct);
 		const rows = todos.slice(0, 8).map((item, index) =>
 			ui.row({ key: "hub-todo-" + index, w: "full", gap: 6, align: "center" }, [
-				ui.box({ w: 7, h: 7, radius: 2, shrink: false, fill: item.status === "completed" ? "#3FB950" : item.status === "in_progress" ? "#D29922" : "surface-3" }),
+				ui.box({ w: 7, h: 7, radius: 2, shrink: false, fill: item.status === "completed" ? "status-success" : item.status === "in_progress" ? "status-warning" : "surface-3" }),
 				txt(item.content, { size: 10, color: item.status === "completed" ? "text-faint" : "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
+				item.status === "in_progress" ? txt("›", { size: 9, color: "status-warning", noWrap: true }) : null,
 			]),
 		);
-		return ui.col({ w: "full", gap: 5 }, [
-			ui.row({ w: "full", gap: 8, align: "center" }, [
-				txt(t("todos.title"), { size: 10, color: "text-weak" }),
-				ui.spacer(),
-				txt(done + "/" + todos.length, { size: 9, mono: true, tabular: true, color: "text-faint" }),
+		return ui.col({ key: "hub-todos", w: "full", gap: 5, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+			section(t("todos.title"), txt(done + "/" + todos.length, { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+			ui.box({ key: "hub-todo-progress", w: "full", h: 2, minH: 2, radius: 1, fill: "surface-3", clip: true }, [
+				done > 0 ? ui.box({ key: "hub-todo-progress-fill", w: Math.max(1, filled), h: 2, fill: "status-success", pin: { left: 0, top: 0 } }) : null,
 			]),
 			...rows,
-			todos.length > 8 ? txt(moreText(todos.length - 8), { size: 9, color: "#8B949E" }) : null,
+			todos.length > 8 ? txt(moreText(todos.length - 8), { size: 9, color: "text-faint" }) : null,
 		]);
 	}
 
 	function renderChanges(s) {
 		const chg = changesOf(s);
 		if (!chg) return null;
-		const rows = chg.files.slice(0, 6).map((file) =>
+		const rows = chg.files.slice(0, 5).map((file) =>
 			ui.row({ key: "hub-change-" + file.path, w: "full", gap: 6, align: "center", px: 5, py: 3, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, file.path) }, [
 				txt(fileLetter(file.status), { size: 9, mono: true, weight: "medium", color: fileColor(file.status), w: 10, noWrap: true }),
 				txt(file.path, { size: 10, mono: true, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
-				txt("+" + (file.added || 0), { size: 9, mono: true, tabular: true, color: "#3FB950", noWrap: true }),
-				txt("−" + (file.removed || 0), { size: 9, mono: true, tabular: true, color: "#F85149", noWrap: true }),
+				txt("+" + (file.added || 0), { size: 9, mono: true, tabular: true, color: "status-success", noWrap: true, w: 44, textAlign: "end" }),
+				txt("−" + (file.removed || 0), { size: 9, mono: true, tabular: true, color: "status-danger", noWrap: true, w: 44, textAlign: "end" }),
 			]),
 		);
-		return ui.col({ w: "full", gap: 3 }, [
-			ui.row({ key: "hub-changes-head", w: "full", gap: 8, align: "center", py: 1, hover: "surface-2", onPress: () => openDiff(s, "") }, [
-				txt(t("changes.title"), { size: 10, color: "text-weak" }),
-				txt("+" + (chg.summary.added || 0) + " −" + (chg.summary.removed || 0), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }),
-				ui.spacer(),
+		const head = ui.box({ key: "hub-changes-head", w: "full", hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
+			section(t("changes.title"), ui.row({ gap: 6, align: "center" }, [
+				txt("+" + (chg.summary.added || 0), { size: 9, mono: true, tabular: true, color: "status-success", noWrap: true }),
+				txt("−" + (chg.summary.removed || 0), { size: 9, mono: true, tabular: true, color: "status-danger", noWrap: true }),
 				txt("↗", { size: 9, color: "text-faint", noWrap: true }),
-			]),
+			])),
+		]);
+		return ui.col({ key: "hub-changes", w: "full", gap: 3, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+			head,
 			...rows,
-			chg.files.length > 6 ? txt(moreText(chg.files.length - 6), { size: 9, color: "#8B949E" }) : null,
+			chg.files.length > 5
+				? ui.row({ key: "hub-changes-all", w: "full", justify: "start", px: 5, py: 3, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
+					txt(t("changes.all"), { size: 9, color: "text-faint", noWrap: true }),
+				])
+				: null,
 		]);
 	}
 
@@ -1484,92 +1679,199 @@ module.exports = plugin.defineWindow((ctx) => {
 		return { label: bits.join(" · "), title: s.title || t("untitled") };
 	}
 
+	let roundLimit = 12;
+	let roundLimitKey = null;
+
+	function visibleRounds(s, rounds) {
+		const key = String(s.serverId || "") + "/" + s.id;
+		if (roundLimitKey !== key) {
+			roundLimitKey = key;
+			roundLimit = 12;
+		}
+		return rounds.slice(0, roundLimit);
+	}
+
+	const roundSeen = new Map();
+
+	// Mark only the round that arrived since the last render: the directory animates on a
+	// new prompt, never on the five-second refresh.
+	function freshRound(s, rounds) {
+		const key = String(s.serverId || "") + "/" + s.id;
+		const head = rounds.length ? rounds[0].id : null;
+		const prior = roundSeen.get(key);
+		if (!prior || prior !== head) {
+			roundSeen.set(key, head);
+			return head;
+		}
+		return null;
+	}
+
+	// Composition of the last step, not the whole window: cache, fresh input and output
+	// share one quiet bar, so the reader can tell a cold turn from a cached one.
+	function renderContextStep(s, width) {
+		const usage = s.usage || {};
+		const cache = Number(usage.cacheRead || 0) + Number(usage.cacheWrite || 0);
+		const input = Number(usage.input || 0);
+		const output = Number(usage.output || 0) + Number(usage.reasoning || 0);
+		const total = cache + input + output;
+		if (!total) return null;
+		const raw = [cache, input, output].map((n) => (n / total) * 100);
+		const pcts = raw.map((n) => Math.floor(n));
+		let remainder = 100 - pcts.reduce((sum, n) => sum + n, 0);
+		const order = raw.map((value, index) => ({ index, frac: value - pcts[index] }))
+			.filter((item) => [cache, input, output][item.index] > 0)
+			.sort((a, b) => b.frac - a.frac);
+		for (let i = 0; i < remainder && order.length; i++) pcts[order[i % order.length].index]++;
+		const parts = [
+			{ key: "cache", n: cache, pct: pcts[0], label: t("context.cache"), fill: "text-weak", opacity: 0.55 },
+			{ key: "input", n: input, pct: pcts[1], label: t("context.input"), fill: "text-weak", opacity: 1 },
+			{ key: "output", n: output, pct: pcts[2], label: t("context.output"), fill: "text-weak", opacity: 0.8 },
+		];
+		const barW = Math.max(40, Math.round(width || 280));
+		let left = 0;
+		const segments = [];
+		for (const part of parts) {
+			const w = Math.round((barW * part.pct) / 100);
+			if (w > 0) {
+				segments.push(ui.box({
+					key: "hub-context-" + part.key,
+					w,
+					h: 4,
+					fill: part.fill,
+					opacity: part.opacity,
+					pin: { left, top: 0 },
+				}));
+			}
+			left += w;
+		}
+		return ui.col({ w: "full", gap: 5 }, [
+			section(t("context.lastStep"), txt(compact(total) + " tok", { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+			ui.box({ w: "full", h: 4, minH: 4, radius: 1, fill: "surface-3", clip: true }, segments),
+			ui.row({ w: "full", gap: 10, align: "center" }, parts.map((part) => txt(part.label + " " + part.pct + "%", {
+				key: "hub-context-label-" + part.key,
+				size: 9,
+				mono: true,
+				tabular: true,
+				color: part.n ? "text-muted" : "text-faint",
+				noWrap: true,
+			}))),
+		]);
+	}
+
 	function renderPanel(props) {
 		const p = conf();
 		const s = pick(props ? props.sessionId : undefined);
 		if (!s) return renderEmpty();
 
 		const width = (props && props.width) || 300;
+		const pad = width < 280 ? 10 : 14;
+		const avail = Math.max(120, width - pad * 2);
 		const status = statusOf(s);
 		const model = modelOf(s);
 		const updated = s.updated || now();
+		const total = usageOf(s);
+		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
+		const color = pct === null ? "text-faint" : percentColor(pct);
+		const timing = turnTiming(s);
+		const pathChars = Math.max(20, Math.floor(avail / 6.2));
 
-		const children = [
+		const updateBadge = updateState.state === "available"
+			? ui.row({
+				key: "hub-update-badge",
+				gap: 4,
+				align: "center",
+				px: 4,
+				py: 1,
+				radius: 3,
+				fill: "status-info-bg",
+				hover: "surface-2",
+				press: "surface-3",
+				onPress: () => openPackage(),
+			}, [
+				txt("↑", { size: 9, color: p.accent, noWrap: true }),
+				txt(updateState.latest, { size: 9, mono: true, color: "text-muted", noWrap: true }),
+			])
+			: null;
+
+		const header = ui.col({ w: "full", px: pad, pt: pad, pb: 8, gap: 6, shrink: false }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
-				dot(status.color),
-				txt(t("status." + status.key), { size: 11, weight: "medium", color: status.color, noWrap: true }),
+				dot(status.color, s.busy ? { loop: anim("blink:2:0.35") } : null),
+				txt(t("status." + status.key), { size: 10, weight: "medium", color: status.color, noWrap: true }),
 				ui.spacer(),
+				updateBadge,
 				txt(model.name, {
-					size: 11,
+					size: 10,
 					mono: true,
 					color: "text-muted",
 					truncate: true,
 					shrink: true,
 					minW: 0,
-					maxW: 220,
+					maxW: Math.max(80, avail / 2),
 				}),
 			]),
 			txt(s.title || t("untitled"), {
-				size: 13,
+				key: "hub-title",
+				size: 15,
 				weight: "medium",
 				color: "text-chrome",
 				truncate: true,
 				w: "full",
 			}),
-			txt(s.directory || "", {
-				size: 10,
+			txt(middlePath(s.directory || "", pathChars), {
+				key: "hub-path",
+				size: 9,
 				mono: true,
 				color: "text-faint",
 				truncate: true,
 				w: "full",
+				help: s.directory || "",
 			}),
-		];
+			ui.row({ w: "full", gap: 8, align: "center" }, [
+				txt(t("context"), { size: 9, color: "text-weak", noWrap: true }),
+				pct === null ? null : segmentBar(pct, color, 10, 5),
+				metric(pct === null ? 0 : pct, pct === null ? "—" : Math.round(pct) + "%", {
+					minW: 30,
+					w: 30,
+					color: color,
+				}),
+				ui.spacer(),
+				timing ? txt(timing.text, { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }) : null,
+			]),
+			rule(),
+		]);
 
+		const body = [];
 		if (p.showAgents) {
 			const kids = childrenOf(s.id);
 			if (kids.length) {
-				children.push(rule());
-				children.push(
-					ui.row({ w: "full", align: "center" }, [
-						txt(t("agents"), { size: 10, color: "text-weak", noWrap: true }),
-						ui.spacer(),
-						txt(String(kids.length), { size: 10, mono: true, color: "text-faint", noWrap: true }),
-					]),
-				);
-				for (const kid of kids.slice(0, 5)) {
+				const rows = kids.slice(0, 3).map((kid) => {
 					const st = statusOf(kid);
-					children.push(
-						ui.row({ w: "full", gap: 6, align: "center" }, [
-							dot(st.color),
-							txt(kid.title || t("untitled"), {
-								size: 11,
-								color: "text-muted",
-								truncate: true,
-								grow: 1,
-								shrink: true,
-							}),
-							txt(t("status." + st.key), { size: 9, color: st.color, noWrap: true }),
-						]),
-					);
-				}
-				if (kids.length > 5) {
-					children.push(
-						txt(moreText(kids.length - 5), { size: 9, color: "#8B949E" }),
-					);
-				}
+					return ui.row({ key: "hub-agent-" + kid.id, w: "full", gap: 6, align: "center" }, [
+						dot(st.color),
+						txt(kid.title || t("untitled"), { size: 10, color: "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
+						txt(t("status." + st.key), { size: 9, color: st.color, noWrap: true }),
+					]);
+				});
+				body.push(ui.col({ key: "hub-agents", w: "full", gap: 4, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+					section(t("agents"), txt(String(kids.length), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+					...rows,
+					kids.length > 3 ? txt(moreText(kids.length - 3), { size: 9, color: "text-faint" }) : null,
+				]));
 			}
 		}
 
-		children.push(rule(), renderWorkflow(s, width - (width < 280 ? 20 : 28)));
-
-		if (p.showTodos) {
-			const todos = renderTodos(s);
-			if (todos) children.push(rule(), todos);
-		}
+		const ctxStep = renderContextStep(s, avail);
+		if (ctxStep) body.push(ctxStep);
+		body.push(renderWorkflow(s, avail));
 
 		if (p.showChanges) {
 			const changes = renderChanges(s);
-			if (changes) children.push(rule(), changes);
+			if (changes) body.push(changes);
+		}
+
+		if (p.showTodos) {
+			const todos = renderTodos(s, avail);
+			if (todos) body.push(todos);
 		}
 
 		if (p.showTurns) {
@@ -1579,30 +1881,19 @@ module.exports = plugin.defineWindow((ctx) => {
 				try {
 					activeId = timeline.ActiveMessage();
 				} catch (_) {}
-				children.push(rule());
-				children.push(
-					ui.row({ w: "full", align: "center" }, [
-						txt(t("recent"), { size: 10, color: "text-weak", noWrap: true }),
-						ui.spacer(),
-						txt(String(rounds.length), { size: 10, mono: true, color: "text-faint", noWrap: true }),
-					]),
-				);
-				const roundRows = [];
-				for (const round of rounds) {
+				const shown = visibleRounds(s, rounds);
+				const fresh = freshRound(s, rounds);
+				const roundRows = shown.map((round) => {
 					const active = activeId ? round.ids.indexOf(activeId) >= 0 : false;
 					const lines = [
 						ui.row({ w: "full", gap: 6, align: "center" }, [
-							ui.row({ w: 16, align: "center" }, [
-								ui.box({
-									key: "hub-dash-" + round.id,
-									w: active ? 16 : 7,
-									h: 2,
-									radius: 1,
-									fill: active ? "text-chrome" : "border-weak",
-								}),
+							ui.box({ key: "hub-rail-" + round.id, w: 2, h: 17, shrink: false, radius: 1, fill: "text-weak", opacity: active ? 1 : 0 }),
+							ui.row({ w: 8, align: "center" }, [
+								txt(active ? "▍" : "", { size: 9, color: "text-weak", noWrap: true }),
 							]),
-							txt(clock(round.ts), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }),
+							txt(clock(round.ts), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true, w: 38 }),
 							txt(oneLine(round.text), {
+								key: "hub-round-text-" + round.id,
 								size: 10,
 								color: active ? "text-chrome" : "text-muted",
 								truncate: true,
@@ -1613,20 +1904,12 @@ module.exports = plugin.defineWindow((ctx) => {
 						]),
 					];
 					if (round.reply) {
-						lines.push(
-							ui.row({ w: "full", gap: 6, align: "center" }, [
-								txt(t("ai"), { size: 9, color: "text-faint", noWrap: true, w: 20 }),
-								txt(clock(round.replyTs), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true }),
-								txt(oneLine(round.reply), {
-									size: 9,
-									color: "text-faint",
-									truncate: true,
-									grow: 1,
-									shrink: true,
-									minW: 0,
-								}),
-							]),
-						);
+						lines.push(ui.row({ w: "full", gap: 6, align: "center" }, [
+							ui.box({ key: "hub-rail2-" + round.id, w: 2, h: 13, shrink: false, fill: "text-chrome", opacity: 0 }),
+							txt(t("ai"), { size: 9, color: "text-faint", noWrap: true, w: 8 }),
+							txt(clock(round.replyTs), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true, w: 38 }),
+							txt(oneLine(round.reply), { size: 9, color: "text-faint", truncate: true, grow: 1, shrink: true, minW: 0 }),
+						]));
 					}
 					if (p.showReceipts) {
 						const stats = statsFor(round.id);
@@ -1634,88 +1917,57 @@ module.exports = plugin.defineWindow((ctx) => {
 							const bits = [];
 							if (stats.tools) bits.push(stats.tools + " " + t("receipt.tools"));
 							if (stats.tok) bits.push(compact(stats.tok) + " " + t("receipt.tok"));
-							if (stats.ms) bits.push(elapsedText(stats.ms));
-							lines.push(
-								ui.row({ w: "full", gap: 6, align: "center" }, [
-									txt("↳", { size: 9, color: "text-faint", noWrap: true, w: 20 }),
-									txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, grow: 1, shrink: true, minW: 0 }),
-								]),
-							);
+							if (stats.ms) bits.push(shortElapsed(stats.ms));
+							lines.push(ui.row({ w: "full", gap: 6, align: "center" }, [
+								ui.box({ key: "hub-rail3-" + round.id, w: 2, h: 13, shrink: false, fill: "text-chrome", opacity: 0 }),
+								txt("↳", { size: 9, color: "text-faint", noWrap: true, w: 8 }),
+								txt(bits.join(" · "), { size: 9, mono: true, tabular: true, color: "text-faint", truncate: true, grow: 1, shrink: true, minW: 0 }),
+							]));
 						}
 					}
-					roundRows.push(
-						ui.col(
-							{
-								key: "hub-round-" + round.id,
-								w: "full",
-								gap: 2,
-								px: 6,
-								py: 4,
-								radius: 6,
-								hover: "surface-2",
-								press: "surface-3",
-								selected: active,
-								onPress: () => {
-									try {
-										timeline.ScrollToMessage(s.id, round.id, { highlight: true });
-									} catch (_) {}
-								},
-							},
-							lines,
-						),
-					);
-				}
-				children.push(
-					ui.col(
-						{ key: "hub-rounds-" + (rounds[0] ? rounds[0].id : "none"), w: "full", h: 300, gap: 2, scrollY: true, clip: true },
-						roundRows,
-					),
-				);
+					return ui.col({
+						key: "hub-round-" + round.id,
+						w: "full",
+						gap: 2,
+						px: 5,
+						py: 4,
+						radius: 5,
+						hover: "surface-2",
+						press: "surface-3",
+						onPress: () => {
+							try {
+								timeline.ScrollToMessage(s.id, round.id, { highlight: true });
+							} catch (_) {}
+						},
+						enter: round.id === fresh ? anim("fade slide-down") : undefined,
+					}, lines);
+				});
+				body.push(ui.col({ w: "full", gap: 2 }, [
+					section(t("recent"), txt(String(rounds.length), { size: 9, mono: true, tabular: true, color: "text-faint", noWrap: true })),
+					...roundRows,
+					rounds.length > shown.length
+						? ui.row({ key: "hub-rounds-more", w: "full", justify: "center", py: 3, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => { roundLimit += 12; try { panel.Refresh(); } catch (_) {} } }, [
+							txt(moreText(rounds.length - shown.length), { size: 9, color: "text-faint", noWrap: true }),
+						])
+						: null,
+				]));
 			}
 		}
 
-		children.push(ui.spacer());
-		children.push(rule());
-		children.push(
-			txt(updatedText(now() - updated), {
-				size: 9,
-				color: "text-faint",
-				noWrap: true,
-			}),
-		);
-
-		if (updateState.state === "available") {
-			// The only way out of a folder plugin's own copy: tell the user and open the package page.
-			children.push(
-				ui.row(
-					{
-						key: "hub-update-badge",
-						w: "full",
-						gap: 6,
-						align: "center",
-						px: 6,
-						py: 4,
-						radius: 6,
-						hover: "surface-2",
-						press: "surface-3",
-						onPress: () => openPackage(),
-					},
-					[
-						txt("↑", { size: 10, color: p.accent, noWrap: true }),
-						txt(t("update.badge") + " " + updateState.latest, {
-							size: 10,
-							color: "text-muted",
-							truncate: true,
-							grow: 1,
-							shrink: true,
-							minW: 0,
-						}),
-						txt(t("update.open"), { size: 9, color: "text-faint", noWrap: true }),
-					],
-				),
-			);
-		}
-				return ui.col({ w: "full", h: "full", pad: width < 280 ? 10 : 14, gap: 10, scrollY: true }, children);
+		return ui.col({
+			w: "full",
+			h: "full",
+			fill: solidColor("bg-base", "#0d1117"),
+			enter: anim("fade slide-up"),
+			exit: anim("fade"),
+			layout: layoutOn(),
+		}, [
+			header,
+			ui.col({ w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 10, pb: 0, gap: 12, scrollY: true, clip: true }, body),
+			ui.row({ w: "full", px: pad, pt: 6, pb: pad, shrink: false }, [
+				txt(updatedText(now() - updated), { size: 9, color: "text-faint", noWrap: true }),
+			]),
+		]);
 	}
 
 	const CONTROL_W = 180;
@@ -1834,6 +2086,11 @@ module.exports = plugin.defineWindow((ctx) => {
 				switchRow("showReceipts", t("row.receipts"), t("row.receiptsDesc")),
 			]),
 			ui.settingsList({ title: t("sec.feedback") }, [
+				selectRow("hub.motion", t("row.motion"), t("row.motionDesc"), conf().motion || "full", [
+					{ value: "full", label: t("motion.full") },
+					{ value: "quiet", label: t("motion.quiet") },
+					{ value: "off", label: t("motion.off") },
+				]),
 				switchRow("notifyDone", t("row.notify"), t("row.notifyDesc")),
 				switchRow("chime", t("row.chime"), t("row.chimeDesc")),
 				switchRow("keepAwake", t("row.awake"), t("row.awakeDesc")),
@@ -1896,6 +2153,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "hub.chime", title: "Chime", keywords: "hub sound chime 提示音" },
 			{ id: "hub.keepAwake", title: "Keep awake", keywords: "hub awake power sleep 唤醒" },
 			{ id: "hub.showTitle", title: "Titlebar cue", keywords: "hub titlebar 标题栏" },
+			{ id: "hub.motion", title: "Motion", keywords: "hub motion animation 动效" },
 			{ id: "hub.accent", title: "Accent", keywords: "hub color accent" },
 			{ id: "hub.warnColor", title: "Warning colour", keywords: "hub color warning" },
 			{ id: "hub.dangerColor", title: "Danger colour", keywords: "hub color danger" },

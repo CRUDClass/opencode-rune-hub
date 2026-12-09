@@ -2,19 +2,32 @@
 body { margin: 0; }
 html, body, #root, main, .canvas { height: 100%; width: 100%; }
 body { overflow: hidden; }
-.react-flow__controls { margin: 5px; }
-.react-flow__controls-button { width: 25px; height: 25px; }
+.react-flow { background: transparent; }
 .react-flow__handle { visibility: hidden; }
-.turn, .tool { box-sizing: border-box; border: 1px solid #8492a75c; border-radius: 7px; background: var(--hub-workflow-background, Canvas); color: CanvasText; }
-.turn { width: 58px; height: 54px; display: grid; place-content: center; justify-items: center; gap: 3px; font-size: 10px; }
-.turn svg { color: #6688bd; }
-.tool { width: 100%; min-height: 56px; display: grid; justify-items: center; align-content: center; gap: 3px; padding: 5px; text-align: center; }
+.react-flow__attribution { display: none; }
+.canvas { position: relative; overflow: hidden; }
+.turn, .tool { box-sizing: border-box; border: 1px solid var(--hub-border, #8492a75c); border-radius: 7px; background: var(--hub-surface, Canvas); color: var(--hub-text, CanvasText); }
+.turn { position: relative; width: 58px; height: 54px; display: grid; place-content: center; justify-items: center; gap: 3px; font-size: 10px; }
+.turn svg { color: var(--hub-accent, #6688bd); }
+.turn.live::after { content: ''; position: absolute; inset: -3px; border: 1px solid var(--hub-accent, #6688bd); border-radius: 9px; pointer-events: none; animation: root-breathe 2.4s ease-in-out infinite; }
+.tool { position: relative; width: 100%; min-height: 56px; display: grid; justify-items: center; align-content: center; gap: 3px; padding: 6px; text-align: center; animation: node-enter .18s ease-out both; }
 .tool svg { flex: none; color: var(--status); }
+.tool.is-active::after { content: ''; position: absolute; inset: -3px; border: 2px solid var(--status); border-radius: 9px; pointer-events: none; animation: node-breathe 1.8s ease-in-out infinite; }
 .tool-copy { width: 100%; min-width: 0; display: grid; }
 .tool strong, .tool small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.tool strong { font-size: 10px; font-weight: 600; }
-.tool small { font-size: 9px; color: GrayText; font-variant-numeric: tabular-nums; }
+.tool strong { font-size: 11px; font-weight: 600; }
+.tool small { font-size: 9.5px; color: var(--hub-muted, GrayText); font-variant-numeric: tabular-nums; }
+.fit { position: absolute; top: 7px; right: 7px; z-index: 10; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 1px solid var(--hub-border, #8492a75c); border-radius: 5px; background: transparent; color: var(--hub-muted, GrayText); opacity: .6; cursor: pointer; transition: opacity .16s ease, background-color .16s ease; }
+.fit:hover { opacity: 1; background: var(--hub-surface, Canvas); }
+.fit:focus-visible { opacity: 1; outline: 1px solid var(--hub-accent, #6688bd); outline-offset: 1px; }
 .active-edge { animation: flow .75s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -8; } }
+@keyframes node-enter { from { opacity: 0; transform: scale(.96); } to { opacity: 1; transform: scale(1); } }
+@keyframes node-breathe { 0%, 100% { opacity: .25; } 50% { opacity: .62; } }
+@keyframes root-breathe { 0%, 100% { opacity: .18; } 50% { opacity: .5; } }
 .reduced .active-edge { animation: none; }
-@media (prefers-reduced-motion: reduce) { .active-edge { animation: none; } .motion { display: none; } }
+.reduced .motion { display: none; }
+.reduced .tool, .reduced .turn.live::after, .reduced .tool.is-active::after { animation: none; }
+.reduced .tool.is-active::after { opacity: .38; }
+.reduced .turn.live::after { opacity: .3; }
+@media (prefers-reduced-motion: reduce) { .active-edge { animation: none; } .motion { display: none; } .tool, .turn.live::after, .tool.is-active::after { animation: none; } }

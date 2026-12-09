@@ -50,6 +50,7 @@ function collect(node, out) {
 		if (typeof node.props.title === "string") list.push(node.props.title);
 		if (typeof node.props.description === "string") list.push(node.props.description);
 		if (typeof node.props.label === "string") list.push(node.props.label);
+		if (typeof node.props.text === "string") list.push(node.props.text);
 	}
 	if (Array.isArray(node.children)) for (const child of node.children) collect(child, list);
 	return list;
@@ -278,6 +279,8 @@ async function settle(rounds) {
 	const bar = barSpec.render(null, { sessionId: "ses_1", width: 300 });
 	check("bar renders", !!bar);
 	check("bar shows change totals", texts(bar).includes("+48") && texts(bar).includes("−8"), texts(bar));
+	check("bar drops vanity counters", !texts(bar).includes("messages") && !texts(bar).includes("hours"), texts(bar));
+	check("bar shows turn timing", texts(bar).includes("this turn"), texts(bar));
 
 	const panelSpec = calls.panes.find((p) => p.id === "hub" && p.render);
 	check("panel registered", !!panelSpec);
@@ -286,8 +289,20 @@ async function settle(rounds) {
 	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
 	check("panel renders", !!panel);
 	check("panel shows workflow", texts(panel).includes("Workflow") || texts(panel).includes("任务工作流"), texts(panel));
+	check("panel shows context make-up", texts(panel).includes("last step") && texts(panel).includes("Cache"), texts(panel));
+	check("panel shows turn timing", texts(panel).includes("this turn"), texts(panel));
 	check("panel shows todos", texts(panel).includes("Todos"), texts(panel));
 	check("panel lists todo text", texts(panel).includes("Ship the diff strip"));
+	let todoFill = null;
+	walk(panel, (node) => {
+		if (node.props && node.props.key === "hub-todo-progress-fill") todoFill = node;
+	});
+	check("todo progress is measured, not percentage", !!(todoFill && typeof todoFill.props.w === "number" && todoFill.props.w > 0), todoFill && JSON.stringify(todoFill.props));
+	const contextSegments = [];
+	walk(panel, (node) => {
+		if (node.props && String(node.props.key || "").indexOf("hub-context-") === 0) contextSegments.push(node);
+	});
+	check("context bar segments are measured", contextSegments.some((node) => typeof node.props.w === "number" && node.props.w > 0), JSON.stringify(contextSegments.map((node) => node.props.key)));
 	check("panel shows changes", texts(panel).includes("Changes") && texts(panel).includes("init.js"));
 	check("panel shows receipts", texts(panel).includes("2 tools") && texts(panel).includes("tok"), texts(panel));
 	check("panel shows agents", texts(panel).includes("Child"));
@@ -295,6 +310,7 @@ async function settle(rounds) {
 	const settings = calls.settings.render();
 	check("settings renders", !!settings);
 	check("settings shows feedback section", texts(settings).includes("Feedback"));
+	check("settings shows motion", texts(settings).includes("Motion"), texts(settings));
 	check("settings drops pill switch", !texts(settings).includes("Composer pill"));
 
 	const footerSpec = calls.slots.find((s) => s.at === "session.message.footer");

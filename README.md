@@ -1,26 +1,26 @@
 # OpenCode Hub
 
-A slim status bar, a side panel and a few quiet extras for [OpenCode (Rune)](https://opencode.ai), showing the routed session at a glance: status, model, context, cost, duration, child agents, every request you have sent, the current turn’s tool calls, uncommitted changes, the todo list and what each turn cost.
+A slim status bar, a side panel and a few quiet extras for [OpenCode (Rune)](https://opencode.ai), showing the routed session at a glance: status, model, context, cost, turn time, child agents, every request you have sent, the current turn’s tool calls, uncommitted changes, the todo list and what each turn cost.
 
 One window plugin, four surfaces, one snapshot — the bar, the panel, the assistant footer and the title chip always show the same numbers.
 
 ## Features
 
-- **Bottom bar** — always visible under the window: status dot, model, context gauge, tokens per second, cost, message count, duration and a changes chip (`3 files +12 −4`) when the working tree differs. Click the chip to open the diff.
+- **Bottom bar** — always visible under the window: status dot, model, context gauge, tokens per second, cost, a changes chip (`3 files +12 −4`) when the working tree differs, and the turn clock (`this turn 12.4s` while busy, `last turn 18.2s` when idle). Figures have a fixed width and tabular digits, so the row does not jitter as numbers change. Click the changes chip to open the diff.
 - **Side panel** — per-session tab that follows the routed session:
-  - status, model and working directory
-  - context usage with a segment gauge and the model's context limit
-  - cost, duration and message count
-  - child sessions (agents), busy first
-  - **Todos** — the latest todo list of the turn, with done/total and the first eight items
-  - **Changes** — files added, modified, deleted or renamed, with line counts; click one to open it in the diff viewer
-  - turns directory — every request, newest first, in a fixed-height scroll area; each row carries a receipt (`↳ 4 tools · 18.2k tok · 43s`); click a request to jump back to it, and the active one gets a longer dash
+  - a fixed header with status, model, title, working directory, the context gauge and the turn clock; the new-version badge sits here too
+  - **Last step** — a quiet three-part bar for cache, fresh input and output, with percentages
+  - **Workflow** — the current turn’s tool calls, labelled with the last turn’s elapsed time when idle
+  - child sessions (agents), at most three rows plus a count
+  - **Changes** — the first five files added, modified, deleted or renamed, with fixed `+` / `−` columns; click a row or the header to open it in the diff viewer
+  - **Todos** — the latest todo list of the turn, with a done/total progress line and up to eight items
+  - turns directory — every request, newest first, sharing the panel’s single scroll; the first twelve rows, then twelve more per click. Each row carries a receipt (`↳ 4 tools · 18.2k tok · 43s`); click a request to jump back to it, and the active one gets a 2 px rail and a block cursor
 - **Assistant footer** — the same receipt under every assistant message: tool count, tokens and wall time for that turn.
-- **Workflow canvas** — the current turn’s tool calls under the OpenCode mark, on a React Flow canvas: drag to pan, pinch or Ctrl-scroll to zoom. A branch carries a moving packet while its call runs and a dashed return line once it finishes; nodes are laid out in rows that fit the panel, a lone call gets a wider card, and the canvas follows the app theme.
+- **Workflow canvas** — the current turn’s tool calls under the OpenCode mark, on a React Flow canvas whose height follows the call graph (168 px for one level, 64 px for each extra level, capped at 240): low-contrast dot grid, theme-aware colours, a lone call gets a wider card, and a ghost Fit button (or a double-click on empty canvas) recentres the graph. Drag to pan, pinch or Ctrl-scroll to zoom. A branch carries a moving packet while its call runs and a dashed return line once it finishes; when idle the canvas dims to 82% and says how long ago the last turn ran.
 - **Title chip** — while the routed session is busy, the title bar shows its context percentage and token rate; click it to open the panel.
 - **Bilingual UI** — 中文 / English, follows the app language by default.
 - **Feedback** — a notification when a turn finishes while the window is in the background, a two-tone chime synthesised in the plugin (no audio asset), and a keep-awake lock while the session is busy. Each has its own switch.
-- **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode and text size.
+- **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode, text size and motion (full / quiet / off). Motion follows the app’s reduce-motion setting; quiet keeps only layout transitions.
 - **Live** — refreshes on session and route changes; a 5 s ticker keeps the busy panel moving and a 30 s sweep re-reads changes, todos and receipts. No polling of the model.
 - **No telemetry** — the only network request is one optional registry lookup for the version check. Every status number comes from Rune's local session API, settings live in the host's plugin store.
 
@@ -69,6 +69,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 - Bottom bar, auto-open panel
 - Monospace font, text size (small / normal / large)
 - Agents, turns directory, changes, todos, receipts
+- Motion (full / quiet / off)
 - Notification, chime, keep awake, title chip
 - Accent, warning and danger colours
 - Warning / danger thresholds (context %)
@@ -85,7 +86,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 
 The plugin ships its own version number (a folder plugin cannot read its own `plugin.toml`), so it can tell you when npm has a newer release.
 
-- On startup it asks the npm registry for the latest published version, once, and draws a **new version** badge above the panel footer when there is one. Turn the lookup off in **Settings › Hub › Check for updates**.
+- On startup it asks the npm registry for the latest published version, once, and draws a **new version** badge in the panel header when there is one. Turn the lookup off in **Settings › Hub › Check for updates**.
 - **Settings › Hub › Version** shows the running version, the last check, and a **Check** button that re-runs it and reports the result in a toast — even when the startup lookup is off.
 - **Open npm** (badge or button) opens the package page in your browser. Upgrading is then re-running `install.sh`.
 
@@ -93,13 +94,13 @@ Each upgrade rewrites files, and Rune trusts folder plugins by content hash: aft
 
 ## Notes
 
-- **Context** is the size of the last request (input + output + reasoning + cache), divided by the model's context limit. It is not a cumulative token count.
+- **Context** is the size of the last step (input + output + reasoning + cache), divided by the model's context limit. It is not a cumulative token count. The **Last step** bar breaks the same figures into cache, fresh input and output.
 - **Cost** is the session's cumulative cost, as reported by the host.
 - **Changes** come from the host's Diff service (`Summary` and `Files`), scoped to the routed session; when the session reports a custom source, the viewer opens the git source instead. The dialog uses the host's own `ui.diffView`, so the file tree, modes and rendering are Rune's.
 - **Todos** are read from the todo tool call in the latest turn. Rune exposes no separate task store, so a list written outside that tool will not appear.
 - **Receipts** aggregate assistant messages by `parentID`: tool count, token usage and wall time of that turn. Turns with no assistant message yet show none.
-- **Workflow** shows the tool calls of the latest turn, read from the local session API; it is a call timeline, not a dependency graph, because Rune does not expose tool parentage. Durations are tool start → completion. If the embedded canvas is unavailable, a static SVG preview of the same graph is shown.
-- **Turns** lists every request of the routed session, paged from the local session API (50 per page). Clicking one jumps to that request; the active highlight covers recent requests in the loaded window, older ones only while their prompt is active.
+- **Workflow** shows the tool calls of the latest turn, read from the local session API; it is a call timeline, not a dependency graph, because Rune does not expose tool parentage. Durations are tool start → completion. If the embedded canvas is unavailable, a scrollable static SVG preview of the same graph is shown. A change to `workflow-bundle.js` needs a full Rune restart; native changes only need a plugin reload.
+- **Turns** lists every request of the routed session, paged from the local session API (50 per page). Clicking one jumps to that request; the active rail covers recent requests in the loaded window, older ones only while their prompt is active.
 - Rate limits are not shown because the Rune plugin API does not expose them.
 - Tested on macOS with the Rune desktop app (contract 1.15). Windows and Linux should work but are untested.
 
