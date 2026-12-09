@@ -741,6 +741,21 @@ module.exports = plugin.defineWindow((ctx) => {
 		]);
 	}
 
+// A module owns its overflow: its section header stays put and only its rows scroll.
+// The panel body itself never scrolls, so the reader can move through one list without
+// losing the workflow, the changes or the directory heading above it.
+	function scrollBody(key, children, props) {
+	return ui.col(Object.assign({
+		key: key,
+		w: "full",
+		gap: 2,
+		shrink: true,
+		minH: 0,
+		scrollY: true,
+		clip: true,
+	}, props || {}), children);
+}
+
 	// Keep the folder name at the end: a head ellipsis tells the reader where they are
 	// without spending a whole line on /Users/... paths.
 	function middlePath(value, max) {
@@ -1566,20 +1581,19 @@ module.exports = plugin.defineWindow((ctx) => {
 		const pct = todos.length ? done / todos.length : 0;
 		const barW = Math.max(40, Math.round(width || 280));
 		const filled = Math.round(barW * pct);
-		const rows = todos.slice(0, 8).map((item, index) =>
+		const rows = todos.map((item, index) =>
 			ui.row({ key: "hub-todo-" + index, w: "full", gap: 6, align: "center" }, [
 				ui.box({ w: 7, h: 7, radius: 2, shrink: false, fill: item.status === "completed" ? "status-success" : item.status === "in_progress" ? "status-warning" : "surface-3" }),
 				txt(item.content, { size: TYPE.body, color: item.status === "completed" ? "text-faint" : "text-muted", truncate: true, grow: 1, shrink: true, minW: 0 }),
 				item.status === "in_progress" ? txt("›", { size: TYPE.meta, color: "status-warning", noWrap: true }) : null,
 			]),
 		);
-		return ui.col({ key: "hub-todos", w: "full", gap: 5, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+		return ui.col({ key: "hub-todos", w: "full", gap: 5, shrink: false, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
 			section(t("todos.title"), txt(done + "/" + todos.length, { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 			ui.box({ key: "hub-todo-progress", w: "full", h: 2, minH: 2, radius: 1, fill: "surface-3", clip: true }, [
 				done > 0 ? ui.box({ key: "hub-todo-progress-fill", w: Math.max(1, filled), h: 2, fill: "status-success", pin: { left: 0, top: 0 } }) : null,
 			]),
-			...rows,
-			todos.length > 8 ? txt(moreText(todos.length - 8), { size: TYPE.meta, color: "text-muted" }) : null,
+			scrollBody("hub-todos-scroll", rows, { gap: 5, maxH: 132 }),
 		]);
 	}
 
@@ -1601,9 +1615,9 @@ module.exports = plugin.defineWindow((ctx) => {
 				txt("↗", { size: TYPE.meta, color: "text-faint", noWrap: true }),
 			])),
 		]);
-		return ui.col({ key: "hub-changes", w: "full", gap: 2, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+		return ui.col({ key: "hub-changes", w: "full", gap: 2, shrink: false, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
 			head,
-			...rows,
+			scrollBody("hub-changes-scroll", rows, { maxH: 136 }),
 			chg.files.length > 5
 				? ui.row({ key: "hub-changes-all", w: "full", justify: "start", px: 0, py: 4, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => openDiff(s, "") }, [
 					txt(t("changes.all"), { size: TYPE.meta, color: "text-muted", noWrap: true }),
@@ -1691,18 +1705,6 @@ module.exports = plugin.defineWindow((ctx) => {
 		if (rate !== null) bits.push(i18n.Number(rate, { maxFraction: 0 }) + " tok/s");
 		if (!bits.length) return null;
 		return { label: bits.join(" · "), title: s.title || t("untitled") };
-	}
-
-	let roundLimit = 12;
-	let roundLimitKey = null;
-
-	function visibleRounds(s, rounds) {
-		const key = String(s.serverId || "") + "/" + s.id;
-		if (roundLimitKey !== key) {
-			roundLimitKey = key;
-			roundLimit = 12;
-		}
-		return rounds.slice(0, roundLimit);
 	}
 
 	const roundSeen = new Map();
@@ -1895,9 +1897,8 @@ module.exports = plugin.defineWindow((ctx) => {
 				try {
 					activeId = timeline.ActiveMessage();
 				} catch (_) {}
-				const shown = visibleRounds(s, rounds);
 				const fresh = freshRound(s, rounds);
-				const roundRows = shown.map((round) => {
+				const roundRows = rounds.map((round) => {
 					const active = activeId ? round.ids.indexOf(activeId) >= 0 : false;
 					const lines = [
 						ui.row({ w: "full", gap: 6, align: "center" }, [
@@ -1953,14 +1954,9 @@ module.exports = plugin.defineWindow((ctx) => {
 						enter: round.id === fresh ? anim("fade slide-down") : undefined,
 					}, lines);
 				});
-				body.push(ui.col({ w: "full", gap: 2 }, [
+				body.push(ui.col({ key: "hub-recent", w: "full", grow: 1, shrink: true, minH: 160, gap: 2 }, [
 					section(t("recent"), txt(rounds.length + " " + t("recent.unit"), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
-					...roundRows,
-					rounds.length > shown.length
-						? ui.row({ key: "hub-rounds-more", w: "full", justify: "center", py: 3, radius: 4, hover: "surface-2", press: "surface-3", onPress: () => { roundLimit += 12; try { panel.Refresh(); } catch (_) {} } }, [
-							txt(moreText(rounds.length - shown.length), { size: TYPE.meta, color: "text-muted", noWrap: true }),
-						])
-						: null,
+					scrollBody("hub-recent-scroll", roundRows, { grow: 1 }),
 				]));
 			}
 		}
@@ -1974,7 +1970,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			layout: layoutOn(),
 		}, [
 			header,
-			ui.col({ w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 12, pb: 0, gap: 12, scrollY: true, clip: true }, body),
+			ui.col({ key: "hub-panel-body", w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 12, pb: 0, gap: 12, clip: true }, body),
 			ui.row({ w: "full", px: pad, pt: 6, pb: pad, shrink: false }, [
 				txt(updatedText(now() - updated), { size: TYPE.meta, color: "text-muted", noWrap: true }),
 			]),

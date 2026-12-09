@@ -307,6 +307,24 @@ async function settle(rounds) {
 	check("panel shows receipts", texts(panel).includes("2 tools") && texts(panel).includes("tok"), texts(panel));
 	check("panel shows agents", texts(panel).includes("Child"));
 
+// The panel body is not the scroll container anymore: each module owns its overflow.
+// Without this, a long directory pushes the workflow and changes out of reach again.
+let panelBody = null;
+let recentScroll = null;
+let changesScroll = null;
+let todosScroll = null;
+walk(panel, (node) => {
+	const key = node.props && node.props.key;
+	if (key === "hub-panel-body") panelBody = node;
+	if (key === "hub-recent-scroll") recentScroll = node;
+	if (key === "hub-changes-scroll") changesScroll = node;
+	if (key === "hub-todos-scroll") todosScroll = node;
+});
+check("panel body has no overall scroll", !!(panelBody && panelBody.props.scrollY !== true), panelBody && JSON.stringify(panelBody.props));
+check("directory scrolls inside its module", !!(recentScroll && recentScroll.props.scrollY === true));
+check("changes scroll inside their module", !!(changesScroll && changesScroll.props.scrollY === true));
+check("todos scroll inside their module", !!(todosScroll && todosScroll.props.scrollY === true));
+
 	const settings = calls.settings.render();
 	check("settings renders", !!settings);
 	check("settings shows feedback section", texts(settings).includes("Feedback"));
