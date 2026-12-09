@@ -84,6 +84,41 @@ const session = {
 };
 const child = Object.assign({}, session, { id: "ses_kid", title: "Child", parentId: "ses_1", busy: false, status: "idle" });
 
+const workflowRows = [
+	{
+		id: "msg_w3",
+		type: "assistant",
+		time: { created: t0 + 3000 },
+		content: [
+			{ type: "tool", name: "todowrite", state: { status: "completed", input: { todos: [
+				{ content: "Ship the diff strip", status: "completed" },
+				{ content: "Mirror todos", status: "in_progress" },
+				{ content: "Write harness", status: "pending" },
+			] } }, time: { ran: t0 + 3100, completed: t0 + 3200 } },
+			{ type: "tool", name: "execute", state: { status: "running", input: { command: "sleep 20" } }, time: { ran: now - 200 } },
+		],
+	},
+	{
+		id: "msg_w2",
+		type: "assistant",
+		time: { created: t0 + 2000 },
+		content: [
+			{ type: "tool", name: "edit", state: { status: "completed", input: { filePath: "/tmp/project/workflow/panel.jsx" }, metadata: { files: [{ path: "workflow/panel.jsx", additions: 8, deletions: 6 }] } }, time: { ran: t0 + 2100, completed: t0 + 2200 } },
+			{ type: "tool", name: "grep", state: { status: "error", input: { pattern: "workflowTop" }, error: { message: "No files matched" } }, time: { ran: t0 + 2050, completed: t0 + 2150 } },
+		],
+	},
+	{
+		id: "msg_w1",
+		type: "assistant",
+		time: { created: t0 + 1000 },
+		content: [
+			{ type: "tool", name: "read", state: { status: "completed", input: { filePath: "/tmp/project/init.js" } }, time: { ran: t0 + 1100, completed: t0 + 1500 } },
+			{ type: "tool", name: "bash", state: { status: "completed", input: { command: "npm test" } }, time: { ran: t0 + 1150, completed: t0 + 1600 } },
+		],
+	},
+	{ id: "msg_u1", type: "user", text: "first request", time: { created: t0 } },
+];
+
 const assistantRows = [
 	{
 		id: "msg_a1",
@@ -156,21 +191,7 @@ const services = {
 			return {
 				ok: true,
 				json: {
-					data: [
-						{
-							id: "msg_a3",
-							type: "assistant",
-							content: [
-								{ type: "tool", name: "todowrite", state: { status: "completed", input: { todos: [
-									{ content: "Ship the diff strip", status: "completed" },
-									{ content: "Mirror todos", status: "in_progress" },
-									{ content: "Write harness", status: "pending" },
-								] } }, time: { ran: t0 + 100, completed: t0 + 200 } },
-								{ type: "tool", name: "bash", state: { status: "running" }, time: { ran: t0 + 300 } },
-							],
-						},
-						{ id: "msg_u1", type: "user", text: "first request", time: { created: t0 } },
-					],
+					data: workflowRows,
 					cursor: null,
 				},
 			};
@@ -289,6 +310,22 @@ async function settle(rounds) {
 	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
 	check("panel renders", !!panel);
 	check("panel shows workflow", texts(panel).includes("Workflow") || texts(panel).includes("任务工作流"), texts(panel));
+	const workflowSteps = [];
+	const workflowChips = [];
+	let workflowPrompt = null;
+	walk(panel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key.indexOf("hub-workflow-step-") === 0) workflowSteps.push(node);
+		if (key.indexOf("hub-workflow-call-") === 0) workflowChips.push(node);
+		if (key === "hub-workflow-prompt") workflowPrompt = node;
+	});
+	check("workflow groups tools by assistant message", workflowSteps.length === 3, String(workflowSteps.length));
+	check("workflow anchors the current prompt", !!workflowPrompt && texts(workflowPrompt).includes("first request"), workflowPrompt && texts(workflowPrompt));
+	check("workflow labels calls by their target", texts(panel).includes("init.js") && texts(panel).includes("npm test") && texts(panel).includes("panel.jsx"), texts(panel));
+	check("workflow shows parallel calls", texts(panel).includes("∥"), texts(panel));
+	check("workflow surfaces tool errors", texts(panel).includes("No files matched") && texts(panel).includes("Failed"), texts(panel));
+	check("workflow surfaces file diffs", texts(panel).includes("+8") && texts(panel).includes("−6"), texts(panel));
+	check("workflow keeps every call", workflowChips.length === 6, String(workflowChips.length));
 	check("panel shows context make-up", texts(panel).includes("last step") && texts(panel).includes("Cache"), texts(panel));
 	check("panel shows turn timing", texts(panel).includes("this turn"), texts(panel));
 	check("panel shows todos", texts(panel).includes("Todos"), texts(panel));

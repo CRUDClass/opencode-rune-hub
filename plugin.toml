@@ -1,6 +1,6 @@
 id = "opencode-hub"
 name = "OpenCode Hub"
-version = "0.5.0"
+version = "0.5.1"
 contract = "1.15"
 description = "The routed session at a glance: status, model, context, cost, agents, changes, todos and turn receipts — bar, panel, footer and title chip. Official 1.15 APIs only."
 

@@ -5,29 +5,42 @@ import { Background, BaseEdge, Handle, PanOnScrollMode, Position, ReactFlow, Rea
 import '@xyflow/react/dist/style.css';
 import './panel.css';
 
-function Icon({ path }) {
-  return <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-    <path d={path} fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
-  </svg>;
-}
-
-function TurnNode({ data }) {
-  return <div className={'turn' + (data.live ? ' live' : '')}>
-    <svg width="16" height="20" viewBox="0 0 240 300" fill="currentColor" aria-hidden="true">
-      <path d={data.icon.inner} opacity=".42"/>
-      <path d={data.icon.code}/>
-    </svg>
-    <span>{data.label}</span>
-    <Handle type="source" position={Position.Bottom} isConnectable={false}/>
+function PromptNode({ data }) {
+  return <div className={'prompt' + (data.live ? ' live' : '')} title={data.title}>
+    <span className="marker" aria-hidden="true"/>
+    <span className="prompt-gutter">{data.label}</span>
+    <span className="prompt-copy">{data.text}</span>
+    <span className="prompt-meta">{data.meta}</span>
+    <Handle type="source" position={Position.Left} isConnectable={false} style={{ left: 33, top: '100%' }}/>
   </div>;
 }
 
-function ToolNode({ data }) {
-  return <div className={'tool' + (data.active ? ' is-active' : '')} title={data.name + ' · ' + data.detail} style={{ '--status': data.color }}>
-    <Handle type="target" position={Position.Top} isConnectable={false}/>
-    <Icon path={data.icon}/>
-    <span className="tool-copy"><strong>{data.name}</strong><small>{data.detail}</small></span>
+function StepNode({ data }) {
+  return <div className={'step' + (data.active ? ' live' : '')} style={{ height: data.height }} title={data.title}>
+    <span className="rail" aria-hidden="true" style={{ background: data.color }}/>
+    <div className="step-gutter">
+      <span className="step-index">{data.index}{data.parallel > 1 ? ' ∥' : ''}</span>
+      <span className="step-meta">{data.meta}</span>
+    </div>
+    <div className="chips" style={{ gridTemplateColumns: 'repeat(' + data.columns + ', minmax(0, 1fr))' }}>
+      {data.calls.map((call) => <ToolChip key={call.id} call={call}/>)}
+    </div>
+    <Handle type="target" position={Position.Left} isConnectable={false} style={{ left: 33, top: 0 }}/>
+    <Handle type="source" position={Position.Left} isConnectable={false} style={{ left: 33, top: '100%' }}/>
   </div>;
+}
+
+function ToolChip({ call }) {
+  const error = call.status === 'error';
+  return <div className={'chip' + (call.active ? ' active' : '') + (error ? ' error' : '')} title={call.title}
+    style={{ '--status': call.color }}>
+    <span className="dot" aria-hidden="true"/>
+    <span className="chip-copy"><strong>{call.primary}</strong><small>{call.secondary}</small></span>
+  </div>;
+}
+
+function NoteNode({ data }) {
+  return <div className="note">{data.text}</div>;
 }
 
 function Packet({ path, x, y, color, delay, direction }) {
@@ -51,21 +64,21 @@ function Packet({ path, x, y, color, delay, direction }) {
   </g>;
 }
 
-function ToolEdge({ id, sourceX, sourceY, targetX, targetY, data }) {
-  const { path: outbound, reverse: inbound } = data;
+function StepEdge({ id, sourceX, sourceY, targetX, targetY, data }) {
+  const outbound = 'M ' + sourceX + ' ' + sourceY + ' L ' + targetX + ' ' + targetY;
+  const inbound = 'M ' + targetX + ' ' + targetY + ' L ' + sourceX + ' ' + sourceY;
   const call = data.pulse === 'call' || data.pulse === 'both';
   const reply = data.pulse === 'return' || data.pulse === 'both';
-  const dash = data.returned || data.active ? '3 5' : undefined;
   return <>
-    <BaseEdge id={id} path={data.returned ? inbound : outbound} className={data.active ? 'active-edge' : ''}
-      style={{ stroke: data.color, strokeDasharray: dash, opacity: data.active ? .9 : .58 }}/>
-    {call && <Packet key={'call-' + data.id} path={outbound} x={targetX} y={targetY} color={data.color} delay={data.delay} direction="call"/>}
-    {reply && <Packet key={'return-' + data.id} path={inbound} x={sourceX} y={sourceY} color={data.color} delay={data.delay + (call ? .82 : 0)} direction="return"/>}
+    <BaseEdge id={id} path={outbound} className={data.active ? 'active-edge' : ''}
+      style={{ stroke: data.color, strokeDasharray: data.returned ? '3 5' : undefined, opacity: data.active ? .9 : .55 }}/>
+    {call && <Packet key={'call-' + id} path={outbound} x={targetX} y={targetY} color={data.color} delay={data.delay} direction="call"/>}
+    {reply && <Packet key={'return-' + id} path={inbound} x={sourceX} y={sourceY} color={data.color} delay={data.delay + (call ? .82 : 0)} direction="return"/>}
   </>;
 }
 
-const nodeTypes = { turn: TurnNode, tool: ToolNode };
-const edgeTypes = { tool: ToolEdge };
+const nodeTypes = { prompt: PromptNode, step: StepNode, note: NoteNode };
+const edgeTypes = { step: StepEdge };
 let receive;
 let pending;
 window.addEventListener('opencode:message', ({ detail }) => {
@@ -82,20 +95,20 @@ function WorkflowCanvas() {
   receive = setGraph;
 
   const fit = useCallback((duration) => {
-    fitView({ padding: 0.07, maxZoom: 1.1, duration: duration || 0 });
+    fitView({ padding: 0.04, maxZoom: 1.15, duration: duration || 0 });
   }, [fitView]);
 
   useEffect(() => {
     if (graph) window.opencode?.postMessage({ type: 'hub-workflow-rendered', scope: graph.scope });
   }, [graph]);
 
-  // Fit only when the graph itself changes shape, not when a duration label updates on
-  // the five-second refresh: re-centring on every data tick would read as a twitch.
+  // Fit only when the shape changes, not on every duration tick: the five-second refresh
+  // updates labels and must not move the canvas under the pointer.
   useEffect(() => {
     if (!graph || !nodesReady) return;
     const hold = setTimeout(() => fit(graph.reduced ? 0 : 220), 140);
     return () => clearTimeout(hold);
-  }, [fit, nodesReady, graph?.scope, graph?.rows?.length, graph?.layout?.columns, graph?.layout?.contentHeight, graph?.layout?.viewportHeight, graph?.reduced]);
+  }, [fit, nodesReady, graph?.scope, graph?.steps?.length, graph?.note?.count, graph?.layout?.width, graph?.layout?.contentHeight, graph?.layout?.viewportHeight, graph?.reduced]);
 
   useEffect(() => {
     const el = wrap.current;
@@ -113,18 +126,21 @@ function WorkflowCanvas() {
   }, [fit, graph?.reduced]);
 
   if (!graph) return null;
-  const { rows, label, rootIcon, reduced, dark, background, surface, border, textStrong, textMuted, accent, grid, scope, revision, layout } = graph;
-  const { nodeWidth } = layout;
-  const live = rows.some((row) => row.active);
-  const nodes = [{ id: 'turn', type: 'turn', position: { x: layout.width / 2 - 29, y: 2 }, data: { label, icon: rootIcon, live } }];
+  const { prompt, steps, note, reduced, dark, background, surface, border, textStrong, textMuted, accent, grid, scope, revision, layout } = graph;
+  const nodes = [
+    { id: 'prompt', type: 'prompt', position: { x: 0, y: layout.promptTop }, style: { width: layout.width, height: layout.promptHeight }, data: prompt, draggable: false },
+  ];
   const edges = [];
-  for (const [index, row] of rows.entries()) {
-    const width = row.w || nodeWidth;
-    nodes.push({ id: row.id, type: 'tool', position: { x: row.left, y: row.top }, style: { width }, data: row });
-    edges.push({ id: 'edge-' + row.id, source: 'turn', target: row.id, type: 'tool', data: {
-      ...row, revision, pulse: reduced ? undefined : row.pulse, delay: Math.min(index, 4) * .07,
-      returned: row.status === 'completed' || row.status === 'error',
+  if (note) nodes.push({ id: 'note', type: 'note', position: { x: layout.gutter, y: note.top }, style: { width: layout.width - layout.gutter - 2, height: note.height }, data: note, draggable: false });
+  let previous = 'prompt';
+  for (const [index, step] of steps.entries()) {
+    nodes.push({ id: step.id, type: 'step', position: { x: 0, y: step.top }, style: { width: layout.width, height: step.height }, data: step, draggable: false });
+    const active = step.active;
+    const returned = step.status === 'completed' || step.status === 'error';
+    edges.push({ id: 'edge-' + step.id, source: previous, target: step.id, type: 'step', data: {
+      ...step, revision, pulse: reduced ? undefined : step.pulse, delay: Math.min(index, 4) * .07, active, returned,
     } });
+    previous = step.id;
   }
   return <main key={scope} className={reduced ? 'reduced' : ''} aria-label={graph.description}
     style={{
@@ -142,7 +158,7 @@ function WorkflowCanvas() {
     }}>
       <ReactFlow nodes={nodes} edges={edges} nodeTypes={nodeTypes} edgeTypes={edgeTypes} colorMode={dark ? 'dark' : 'light'}
         nodesConnectable={false} nodesDraggable={false} elementsSelectable={false} panOnDrag
-        fitView fitViewOptions={{ padding: 0.07, maxZoom: 1.1 }} minZoom={0.1} maxZoom={2.5}
+        fitView fitViewOptions={{ padding: 0.04, maxZoom: 1.15 }} minZoom={0.1} maxZoom={2.5}
         proOptions={{ hideAttribution: true }}
         zoomOnDoubleClick={false} zoomOnPinch zoomOnScroll={false} zoomActivationKeyCode="Control" panOnScroll panOnScrollMode={PanOnScrollMode.Vertical}>
         <Background variant="dots" gap={16} size={1} color={grid}/>
