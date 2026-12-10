@@ -196,10 +196,11 @@ const diffDoc = {
 	Close() { this.closed = true; },
 };
 
-const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, prefsGets: 0, userFetches: 0 };
+const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, prefsGets: 0, userFetches: 0, runs: [] };
 let routed = session;
 let failUser = false;
 let panelState = "open";
+let processResult = { ok: true, code: 0, stdout: "updated /tmp/plugins/opencode-hub", stderr: "", timedOut: false };
 
 const services = {
 	Sessions: {
@@ -246,7 +247,13 @@ const services = {
 			};
 		},
 	},
-	Http: { FetchAsync: async () => ({ ok: true, json: { version: "9.9.9" } }) },
+	Http: { FetchAsync: async () => ({ ok: true, json: { version: "9.9.9", dist: { shasum: "0123456789abcdef0123456789abcdef01234567" } } }) },
+	Process: {
+		RunAsync: async (spec) => {
+			calls.runs.push(spec);
+			return processResult;
+		},
+	},
 	Images: { FromSvg: () => "img-1", Release: () => {} },
 	Embeds: { Available: () => false, Changed: signal(), Message: signal() },
 	Theme: { IsDark: () => true, Resolve: () => "#202020", Changed: signal() },
@@ -359,6 +366,8 @@ async function settle(rounds, stepMs) {
 }
 
 (async () => {
+	// The startup check sees 9.9.9 available; with the pref off it must announce, not install.
+	prefs.Set({ autoUpdate: false });
 	await settle(5);
 	const barSpec = calls.slots.find((s) => s.at === "window.bottom");
 	check("bar slot registered", !!barSpec);
@@ -584,7 +593,31 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	panelState = "closed";
 	routed = session;
 	services.Sessions.RoutedChanged.Fire(session);
-	check("routing a session opens a closed panel", calls.panes.some((entry) => Array.isArray(entry) && entry[0] === "hub" && entry[1] && entry[1].sessionId === "ses_1"), JSON.stringify(calls.panes.filter((entry) => Array.isArray(entry))));
+		check("routing a session opens a closed panel", calls.panes.some((entry) => Array.isArray(entry) && entry[0] === "hub" && entry[1] && entry[1].sessionId === "ses_1"), JSON.stringify(calls.panes.filter((entry) => Array.isArray(entry))));
+
+	// Auto-update: the tarball is fetched and installed by one supervised /bin/sh run.
+	check("update announces without installing when the pref is off", calls.runs.length === 0, String(calls.runs.length));
+	check("settings offers the install", texts(calls.settings.render()).includes("New version available"), texts(calls.settings.render()));
+	processResult = { ok: false, code: 3, stdout: "", stderr: "no installed plugin folder", timedOut: false };
+	check("install button pressed", press(calls.settings.render(), "Install"));
+	await settle(2);
+	check("failed install is one run", calls.runs.length === 1, String(calls.runs.length));
+	const script = (calls.runs[0] && calls.runs[0].args && calls.runs[0].args[1]) || "";
+	check("install runs a shell script", calls.runs[0].program === "/bin/sh" && calls.runs[0].args[0] === "-c");
+	check("script finds the plugin by id", script.includes("id = \"opencode-hub\""));
+	check("script fetches the published tarball", script.includes("opencode-rune-hub-9.9.9.tgz"));
+	check("script checks the version before moving", script.includes("const VERSION = \"9.9.9\""));
+	check("script checks the tarball checksum", script.includes("checksum mismatch") && script.includes("0123456789abcdef0123456789abcdef01234567"));
+	check("failure stays visible", texts(calls.settings.render()).includes("no installed plugin folder"), texts(calls.settings.render()));
+	check("failure raises no toast", !calls.toasts.some((toast) => String(toast.title).startsWith("Installed")));
+
+	processResult = { ok: true, code: 0, stdout: "updated /tmp/plugins/opencode-hub", stderr: "", timedOut: false };
+	check("install retried", press(calls.settings.render(), "Install"));
+	await settle(2);
+	check("retry runs once", calls.runs.length === 2, String(calls.runs.length));
+	check("success toasts the version", calls.toasts.some((toast) => String(toast.title).startsWith("Installed") && String(toast.title).includes("9.9.9")), JSON.stringify(calls.toasts.map((toast) => toast.title)));
+	check("settings asks for a restart", texts(calls.settings.render()).includes("Restart Rune to load it"), texts(calls.settings.render()));
+	check("installed row stops installing", !press(calls.settings.render(), "Install"));
 
 	console.log(failures ? "\n" + failures + " failure(s)" : "\nall checks passed");
 	process.exitCode = failures ? 1 : 0;
@@ -594,4 +627,14 @@ function walkFind(node, predicate) {
 	let found = false;
 	walk(node, (n) => { if (!found && predicate(n)) found = true; });
 	return found;
+}
+
+function press(tree, label) {
+	let hit = null;
+	walk(tree, (node) => {
+		if (!hit && node.kind === "button" && node.props && node.props.text === label) hit = node;
+	});
+	if (!hit || typeof hit.props.onPress !== "function") return false;
+	hit.props.onPress();
+	return true;
 }

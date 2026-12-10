@@ -72,7 +72,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 - Notification, chime, keep awake, title chip
 - Accent, warning and danger colours
 - Warning / danger thresholds (context %)
-- Check for updates (and the version row that runs it)
+- Check for updates, install updates automatically (and the version row that runs either)
 
 ## Commands
 
@@ -86,10 +86,11 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 The plugin ships its own version number (a folder plugin cannot read its own `plugin.toml`), so it can tell you when npm has a newer release.
 
 - On startup it asks the npm registry for the latest published version, once, and draws a **new version** badge in the panel header when there is one. Turn the lookup off in **Settings › Hub › Check for updates**.
-- **Settings › Hub › Version** shows the running version, the last check, and a **Check** button that re-runs it and reports the result in a toast — even when the startup lookup is off.
-- **Open npm** (badge or button) opens the package page in your browser. Upgrading is then re-running `install.sh`.
+- With **Install updates automatically** on (the default) it then installs that release by itself: the running window keeps its copy, and Rune loads the new files at the next start. The install is one supervised `/bin/sh` run that finds the plugin folder by `plugin.toml`, downloads the tarball from npm (npmmirror as fallback), checks the version written inside it, parses it with `node --check` when node is on `PATH`, then replaces `init.js`, `plugin.toml` and `icons/`. A failed install changes nothing and is reported on the version row.
+- **Settings › Hub › Version** shows the running version, the last check, and either **Install** (runs the same install on demand), **Check** (re-runs the lookup) or **Installed** with a reminder to restart. The row also carries the last install error.
+- **Open npm** (badge) opens the package page.
 
-Each upgrade rewrites files, and Rune trusts folder plugins by content hash: after reloading, the plugin asks to be enabled again.
+Each upgrade rewrites files, and Rune trusts folder plugins by content hash: after the restart that loads an upgrade, the plugin asks to be enabled again. Auto-install needs a host with the `Process` service plus `curl` and `tar` (both ship with macOS and Linux).
 
 ## Notes
 

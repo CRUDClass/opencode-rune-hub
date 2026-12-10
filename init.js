@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.6.3";
+const VERSION = "0.7.0";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -86,6 +86,13 @@ const STR = {
 		"update.failed": "Check failed",
 		"update.open": "Open npm",
 		"update.later": "Later",
+		"row.autoUpdate": "Install updates automatically",
+		"row.autoUpdateDesc": "At startup, download the newer npm release and install it; Rune loads it after a restart.",
+		"update.applied": "Installed",
+		"update.applying": "Installing…",
+		"update.restart": "Restart Rune to load it (it asks to be trusted again)",
+		"update.install": "Install",
+		"update.autoFailed": "Update failed",
 		"changes.title": "Changes",
 		"changes.none": "No file changes",
 		"changes.loading": "Reading changes…",
@@ -220,6 +227,13 @@ const STR = {
 		"update.failed": "检查失败",
 		"update.open": "打开 npm",
 		"update.later": "以后",
+		"row.autoUpdate": "自动安装更新",
+		"row.autoUpdateDesc": "启动时下载 npm 上的新版本并安装，重启 Rune 后生效。",
+		"update.applied": "已安装",
+		"update.applying": "正在安装…",
+		"update.restart": "重启 Rune 后生效（会再次请求信任）",
+		"update.install": "安装",
+		"update.autoFailed": "更新失败",
 		"changes.title": "变更",
 		"changes.none": "没有文件变更",
 		"changes.loading": "正在读取变更…",
@@ -316,6 +330,9 @@ const DEFAULTS = {
 	dangerColor: "#F85149",
 	// The npm lookup is the plugin's only network request; a manual check still works with it off.
 	checkUpdates: true,
+	// Installing needs the host's Process service and a writable plugin folder; without either
+	// the check still runs and the row offers the npm page instead.
+	autoUpdate: true,
 	showChanges: true,
 	showTodos: true,
 	showReceipts: true,
@@ -488,10 +505,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		return motionLevel() !== "off";
 	}
 
-	// npm is only the distribution channel: Rune installs folder plugins, so this module can
-	// neither download nor replace itself. The check asks the registry for the published
-	// version once per window, then offers the package page.
-	const updateState = { state: "idle", latest: null, error: null, checkedAt: 0 };
+	// The check asks the registry for the published version once per window. A newer release is
+	// then installed in place (see autoUpdate below), or offered as the package page when the
+	// host cannot run a program.
+	const updateState = { state: "idle", latest: null, error: null, checkedAt: 0, shasum: null, applied: null, applying: false, autoError: null };
 
 	function semverNewer(a, b) {
 		const parts = (v) => String(v || "").replace(/^v/i, "").split("-")[0].split(".").map((n) => Number(n) || 0);
@@ -507,6 +524,96 @@ module.exports = plugin.defineWindow((ctx) => {
 		try {
 			system.OpenExternal(PKG_PAGE);
 		} catch (_) {}
+	}
+
+	// Rune installs folder plugins and has no installer API, but the host can run a program, so
+	// an update is one /bin/sh script: download the published tarball, check the version it
+	// carries, then replace init.js, plugin.toml and icons in the installed folder. Nothing
+	// loads the new files until Rune restarts - the running window keeps its copy in memory.
+	const proc = service("Process");
+	const PKG_TARBALL = "https://registry.npmjs.org/" + PKG_NAME + "/-/" + PKG_NAME + "-";
+	const PKG_TARBALL_ALT = "https://registry.npmmirror.com/" + PKG_NAME + "/-/" + PKG_NAME + "-";
+
+	function installDirArgs() {
+		const out = [];
+		try {
+			const data = String(app.PluginDataDir() || "");
+			if (data) out.push(data.replace(/plugin-data[/\\][^/\\]+$/, "plugins/opencode-hub"));
+		} catch (_) {}
+		out.push("$HOME/Library/Application Support/rune-opencode/plugins/opencode-hub");
+		out.push("$HOME/.local/share/rune-opencode/plugins/opencode-hub");
+		out.push("${XDG_DATA_HOME:-$HOME/.local/share}/rune-opencode/plugins/opencode-hub");
+		return out.map((dir) => '"' + dir.replace(/"/g, "") + '"').join(" ");
+	}
+
+	function updateScript(version, sha1) {
+		if (!/^[0-9A-Za-z.+-]+$/.test(String(version || ""))) return null;
+		const q = '"' + version + '"';
+		const sum = /^[0-9a-f]{40}$/.test(String(sha1 || "")) ? sha1 : "";
+		return [
+			"set -eu",
+			"dir=",
+			"for d in " + installDirArgs() + "; do",
+			"  if [ -f \"$d/plugin.toml\" ] && grep -q 'id = \"opencode-hub\"' \"$d/plugin.toml\"; then dir=$d; break; fi",
+			"done",
+			"[ -n \"$dir\" ] || { echo 'no installed plugin folder' >&2; exit 3; }",
+			"if grep -q 'const VERSION = " + q + "' \"$dir/init.js\"; then echo already; exit 0; fi",
+			"tmp=$(mktemp -d)",
+			"trap 'rm -rf \"$tmp\"' EXIT",
+			"curl -fsSL --max-time 60 -o \"$tmp/pkg.tgz\" " + '"' + PKG_TARBALL + version + '.tgz" || curl -fsSL --max-time 60 -o "$tmp/pkg.tgz" ' + '"' + PKG_TARBALL_ALT + version + '.tgz"',
+			"if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 1 \"$tmp/pkg.tgz\" | cut -d' ' -f1); elif command -v sha1sum >/dev/null 2>&1; then got=$(sha1sum \"$tmp/pkg.tgz\" | cut -d' ' -f1); else got=; fi",
+			(sum ? "[ -z \"$got\" ] || [ \"$got\" = \"" + sum + "\" ] || { echo 'checksum mismatch' >&2; exit 6; }" : ": checksum not published"),
+			"mkdir \"$tmp/x\"",
+			"tar -xzf \"$tmp/pkg.tgz\" -C \"$tmp/x\"",
+			"src=\"$tmp/x/package\"",
+			"grep -q 'const VERSION = " + q + "' \"$src/init.js\" || { echo 'tarball is another version' >&2; exit 4; }",
+			"if command -v node >/dev/null 2>&1; then node --check \"$src/init.js\" || { echo 'new init.js does not parse' >&2; exit 5; }; fi",
+			"cp \"$src/init.js\" \"$dir/.init.js.new\"",
+			"cp \"$src/plugin.toml\" \"$dir/.plugin.toml.new\"",
+			"mv \"$dir/.init.js.new\" \"$dir/init.js\"",
+			"mv \"$dir/.plugin.toml.new\" \"$dir/plugin.toml\"",
+			"if [ -d \"$src/icons\" ]; then mkdir -p \"$dir/icons\" && cp -R \"$src/icons/.\" \"$dir/icons/\"; fi",
+			"echo \"updated $dir\"",
+		].join("\n");
+	}
+
+	function autoUpdate(version) {
+		if (!proc || !version || updateState.applying) return Promise.resolve();
+		if (updateState.applied === version) return Promise.resolve();
+		const script = updateScript(version, updateState.shasum);
+		if (!script) return Promise.resolve();
+		updateState.applying = true;
+		updateState.autoError = null;
+		refreshSettings();
+		return proc
+			.RunAsync({ program: "/bin/sh", args: ["-c", script], timeout: 180 })
+			.then((out) => {
+				updateState.applying = false;
+				const said = String((out && out.stdout) || "");
+				if (!out || out.ok !== true) {
+					updateState.autoError = String((out && (out.stderr || out.error || out.stdout)) || "").trim().split("\n").pop() || ("exit " + (out && out.code));
+					console.warn("[hub] update failed:", updateState.autoError);
+					return;
+				}
+				updateState.applied = version;
+				updateState.state = "applied";
+				updateState.autoError = null;
+				if (toast && said.indexOf("already") < 0) {
+					toast.Show({
+						title: t("update.applied") + " " + VERSION + " → " + version,
+						description: t("update.restart"),
+						actions: [{ label: t("update.later"), variant: "secondary" }],
+					});
+				}
+			})
+			.catch((err) => {
+				updateState.applying = false;
+				updateState.autoError = String((err && err.message) || err);
+			})
+			.then(() => {
+				refreshSettings();
+				refresh();
+			});
 	}
 
 	function refreshSettings() {
@@ -530,8 +637,12 @@ module.exports = plugin.defineWindow((ctx) => {
 					throw new Error((res && (res.error || "HTTP " + res.status)) || "no response");
 				}
 				updateState.latest = latest;
+				updateState.shasum = (body && body.dist && body.dist.shasum) || null;
 				updateState.error = null;
 				updateState.state = semverNewer(latest, VERSION) ? "available" : "current";
+				// A newer release is installed here rather than merely announced; the row keeps
+				// the npm page for hosts without the Process service.
+				if (updateState.state === "available" && conf().autoUpdate) autoUpdate(latest);
 			})
 			.catch((err) => {
 				updateState.state = "failed";
@@ -543,6 +654,7 @@ module.exports = plugin.defineWindow((ctx) => {
 				refresh();
 				if (!manual || !toast) return;
 				if (updateState.state === "available") {
+					if (conf().autoUpdate && proc) return;
 					toast.Show({
 						title: t("update.available"),
 						description: VERSION + " → " + updateState.latest,
@@ -2522,18 +2634,29 @@ module.exports = plugin.defineWindow((ctx) => {
 	function versionRow() {
 		const st = updateState;
 		let description = t("row.versionDesc");
-		if (st.state === "available") description = t("update.available") + " · v" + st.latest;
+		if (st.applying) description = t("update.applying") + " · " + VERSION + " → " + st.latest;
+		else if (st.applied) description = t("update.applied") + " · " + st.applied + " · " + t("update.restart");
+		else if (st.autoError) description = t("update.autoFailed") + " · " + st.autoError;
+		else if (st.state === "available") description = t("update.available") + " · v" + st.latest;
 		else if (st.state === "current") description = t("update.current") + " · " + VERSION;
 		else if (st.state === "checking") description = t("update.checking");
 		else if (st.state === "failed") description = t("update.failed");
-		const open = st.state === "available";
+		const open = st.state === "available" && !st.applied;
+		const installable = open && !!proc;
 		const button = ui.button({
 			key: "hub-version-button",
-			text: open ? t("update.open") : t("update.check"),
+			text: st.applied || st.applying ? t("update.applied") : installable ? t("update.install") : open ? t("update.open") : t("update.check"),
 			variant: open ? "primary" : "outline",
 			w: CONTROL_W,
-			disabled: st.state === "checking",
+			disabled: st.state === "checking" || st.applying || !!st.applied,
 			onPress: () => {
+				if (st.applied) return;
+				if (installable) {
+					task.spawn(async () => {
+						await autoUpdate(st.latest);
+					});
+					return;
+				}
 				if (open) return openPackage();
 				task.spawn(async () => {
 					await checkUpdate(true);
@@ -2588,6 +2711,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			]),
 			ui.settingsList({ title: t("sec.about") }, [
 				switchRow("checkUpdates", t("row.check"), t("row.checkDesc")),
+				switchRow("autoUpdate", t("row.autoUpdate"), t("row.autoUpdateDesc")),
 				versionRow(),
 			]),
 		]);
@@ -2644,6 +2768,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			{ id: "hub.dangerAt", title: "Danger at", keywords: "hub context danger" },
 			{ id: "hub.version", title: "Version", keywords: "hub version npm update 版本 更新" },
 			{ id: "hub.checkUpdates", title: "Check for updates", keywords: "hub update npm 更新" },
+			{ id: "hub.autoUpdate", title: "Update automatically", keywords: "hub update auto install 自动更新" },
 		],
 		render: () => renderSettings(),
 	});

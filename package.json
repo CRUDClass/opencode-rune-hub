@@ -1,6 +1,6 @@
 {
   "name": "opencode-rune-hub",
-  "version": "0.6.3",
+  "version": "0.7.0",
   "description": "The routed session at a glance: status, model, context, cost, agents, changes, todos, turn receipts and a live turn trace — bar, panel, footer and title chip.",
   "license": "MIT",
   "author": "CRUDClass",
