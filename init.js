@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.7.0";
+const VERSION = "0.7.1";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -560,7 +560,7 @@ module.exports = plugin.defineWindow((ctx) => {
 			"if grep -q 'const VERSION = " + q + "' \"$dir/init.js\"; then echo already; exit 0; fi",
 			"tmp=$(mktemp -d)",
 			"trap 'rm -rf \"$tmp\"' EXIT",
-			"curl -fsSL --max-time 60 -o \"$tmp/pkg.tgz\" " + '"' + PKG_TARBALL + version + '.tgz" || curl -fsSL --max-time 60 -o "$tmp/pkg.tgz" ' + '"' + PKG_TARBALL_ALT + version + '.tgz"',
+			"curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o \"$tmp/pkg.tgz\" " + '"' + PKG_TARBALL + version + '.tgz" || curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o "$tmp/pkg.tgz" ' + '"' + PKG_TARBALL_ALT + version + '.tgz"',
 			"if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 1 \"$tmp/pkg.tgz\" | cut -d' ' -f1); elif command -v sha1sum >/dev/null 2>&1; then got=$(sha1sum \"$tmp/pkg.tgz\" | cut -d' ' -f1); else got=; fi",
 			(sum ? "[ -z \"$got\" ] || [ \"$got\" = \"" + sum + "\" ] || { echo 'checksum mismatch' >&2; exit 6; }" : ": checksum not published"),
 			"mkdir \"$tmp/x\"",
