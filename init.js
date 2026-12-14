@@ -575,7 +575,7 @@ complete() {
 }
 if complete "$dir"; then echo already; exit 0; fi
 fetch_package() {
-  curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o "$tmp/pkg.tgz" "$1"
+  curl -fsSL --connect-timeout 8 --max-time 20 --retry 2 --retry-delay 1 -o "$tmp/pkg.tgz" "$1"
 }
 fetch_package "${PKG_TARBALL}${version}.tgz" || fetch_package "${PKG_TARBALL_ALT}${version}.tgz"
 openssl dgst -sha512 -binary "$tmp/pkg.tgz" > "$tmp/hash"
