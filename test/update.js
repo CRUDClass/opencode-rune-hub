@@ -18,7 +18,7 @@ module.exports = function fixture() {
 	}
 	release(dir, "0.1.0");
 	release(src, "9.9.9");
-	execFileSync("tar", ["-czf", pkg, "-C", home, "package"]);
+	execFileSync("tar", ["-czf", pkg, "-C", home, "package/init.js", "package/plugin.toml", "package/icons/hub.svg"]);
 	const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(pkg)).digest("base64");
 	fs.writeFileSync(path.join(home, "curl"), `#!/bin/sh
 case "$*" in *registry.npmjs.org*) exit 28;; esac
@@ -53,9 +53,12 @@ exec /bin/mv "$@"
 		assert.equal(icon(), "0.1.0");
 		assert.match(fs.readFileSync(path.join(dir, "init.js"), "utf8"), /0\.1\.0/);
 		fs.unlinkSync(mv);
+		const note = path.join(dir, "local-note");
+		fs.writeFileSync(note, "preserve");
 		const ok = run();
 		assert.equal(ok.status, 0, ok.stderr);
 		assert.equal(icon(), "9.9.9");
+		assert.ok(fs.existsSync(note), "removed unrelated files");
 		assert.match(run().stdout, /already/);
 	}
 	return { integrity, verify };
