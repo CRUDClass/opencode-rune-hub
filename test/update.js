@@ -26,6 +26,11 @@ while [ "$1" != -o ]; do shift; done
 cp "$HOME/release.tgz" "$2"
 `, { mode: 0o755 });
 	function verify(spec) {
+		const script = spec.args[1];
+		const flag = (name) => Number(script.match(new RegExp("--" + name + " ([0-9]+)"))[1]);
+		const retries = flag("retry");
+		const perSource = flag("max-time") * (1 + retries) + retries * flag("retry-delay");
+		assert.ok(2 * perSource + 30 <= spec.timeout, "both downloads must fit the host timeout");
 		const env = { PATH: home + ":" + process.env.PATH, HOME: home, XDG_DATA_HOME: home };
 		const run = () => spawnSync(spec.program, spec.args, { env, encoding: "utf8", timeout: 10000 });
 		const icon = () => fs.readFileSync(path.join(dir, "icons/hub.svg"), "utf8");
