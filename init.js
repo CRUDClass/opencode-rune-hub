@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.7.2";
+const VERSION = "0.7.3";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -1416,8 +1416,8 @@ echo "updated $dir"`;
 		let todos = null;
 		// shortcut: at most three recent pages per refresh; add historical paging if needed.
 		for (let page = 0; page < 3; page++) {
-			let path = "/api/session/" + encodeURIComponent(s.id) + "/message?limit=20&order=desc";
-			if (cursor) path += "&cursor=" + encodeURIComponent(cursor);
+			const query = cursor ? "cursor=" + encodeURIComponent(cursor) : "order=desc";
+			const path = "/api/session/" + encodeURIComponent(s.id) + "/message?limit=20&" + query;
 			const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
 			if (!res?.ok || !Array.isArray(res.json?.data)) throw new Error("Workflow messages unavailable");
 			for (const message of res.json.data) {
@@ -1433,7 +1433,7 @@ echo "updated $dir"`;
 					}
 				}
 			}
-			cursor = res.json.cursor;
+			cursor = res.json.cursor?.next;
 			if (prompt || !cursor || !res.json.data.length) break;
 		}
 		messages.sort((a, b) => (a.time?.created || 0) - (b.time?.created || 0));
