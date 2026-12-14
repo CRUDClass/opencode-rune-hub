@@ -547,36 +547,47 @@ module.exports = plugin.defineWindow((ctx) => {
 	}
 
 	function updateScript(version, integrity) {
-		if (!/^[0-9A-Za-z.+-]+$/.test(String(version || ""))) return null;
-		const q = '"' + version + '"';
-		const sum = /^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity) ? integrity.slice(7) : "";
-		if (!sum) return "echo 'missing npm SHA-512 integrity' >&2; exit 6";
-		return [
-			"set -eu",
-			"dir=",
-			"for d in " + installDirArgs() + "; do",
-			"  if [ -f \"$d/plugin.toml\" ] && grep -q 'id = \"opencode-hub\"' \"$d/plugin.toml\"; then dir=$d; break; fi",
-			"done",
-			"[ -n \"$dir\" ] || { echo 'no installed plugin folder' >&2; exit 3; }",
-			"if grep -q 'const VERSION = " + q + "' \"$dir/init.js\"; then echo already; exit 0; fi",
-			"tmp=$(mktemp -d)",
-			"trap 'rm -rf \"$tmp\"' EXIT",
-			"curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o \"$tmp/pkg.tgz\" " + '"' + PKG_TARBALL + version + '.tgz" || curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o "$tmp/pkg.tgz" ' + '"' + PKG_TARBALL_ALT + version + '.tgz"',
-			'openssl dgst -sha512 -binary "$tmp/pkg.tgz" > "$tmp/hash"',
-			'got=$(openssl base64 -A -in "$tmp/hash")',
-			'[ "$got" = "' + sum + '" ] || { echo "checksum mismatch" >&2; exit 6; }',
-			"mkdir \"$tmp/x\"",
-			"tar -xzf \"$tmp/pkg.tgz\" -C \"$tmp/x\"",
-			"src=\"$tmp/x/package\"",
-			"grep -q 'const VERSION = " + q + "' \"$src/init.js\" || { echo 'tarball is another version' >&2; exit 4; }",
-			"if command -v node >/dev/null 2>&1; then node --check \"$src/init.js\" || { echo 'new init.js does not parse' >&2; exit 5; }; fi",
-			"cp \"$src/init.js\" \"$dir/.init.js.new\"",
-			"cp \"$src/plugin.toml\" \"$dir/.plugin.toml.new\"",
-			"mv \"$dir/.init.js.new\" \"$dir/init.js\"",
-			"mv \"$dir/.plugin.toml.new\" \"$dir/plugin.toml\"",
-			"if [ -d \"$src/icons\" ]; then mkdir -p \"$dir/icons\" && cp -R \"$src/icons/.\" \"$dir/icons/\"; fi",
-			"echo \"updated $dir\"",
-		].join("\n");
+		if (!/^\d+\.\d+\.\d+$/.test(version)) return null;
+		if (typeof integrity !== "string" || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) {
+			return "echo 'missing npm SHA-512 integrity' >&2; exit 6";
+		}
+		return `set -eu
+dir=
+for d in ${installDirArgs()}; do
+  if [ ! -L "$d" ] && [ -f "$d/plugin.toml" ] && grep -Fxq 'id = "opencode-hub"' "$d/plugin.toml"; then dir=$d; break; fi
+done
+[ -n "$dir" ] || { echo 'no installed plugin folder' >&2; exit 3; }
+tmp="$(dirname "$dir")/.opencode-hub-update"
+mkdir -m 700 "$tmp" || { echo "update busy or recovery needed: $tmp" >&2; exit 7; }
+cleanup() {
+  if [ -d "$tmp/old" ] && [ ! -e "$dir" ]; then
+    mv "$tmp/old" "$dir" || { echo "restore backup from $tmp/old" >&2; exit 8; }
+  fi
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+complete() {
+  grep -Fxq 'const VERSION = "${version}";' "$1/init.js" &&
+  grep -Fxq 'id = "opencode-hub"' "$1/plugin.toml" &&
+  grep -Fxq 'version = "${version}"' "$1/plugin.toml" &&
+  [ -s "$1/icons/hub.svg" ]
+}
+if complete "$dir"; then echo already; exit 0; fi
+fetch_package() {
+  curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o "$tmp/pkg.tgz" "$1"
+}
+fetch_package "${PKG_TARBALL}${version}.tgz" || fetch_package "${PKG_TARBALL_ALT}${version}.tgz"
+openssl dgst -sha512 -binary "$tmp/pkg.tgz" > "$tmp/hash"
+got=$(openssl base64 -A -in "$tmp/hash")
+[ "$got" = "${integrity.slice(7)}" ] || { echo 'checksum mismatch' >&2; exit 6; }
+tar -xzf "$tmp/pkg.tgz" -C "$tmp" package/init.js package/plugin.toml package/icons
+src="$tmp/package"
+complete "$src" || { echo 'invalid plugin package' >&2; exit 4; }
+if command -v node >/dev/null 2>&1; then node --check "$src/init.js"; fi
+mv "$dir" "$tmp/old"
+mv "$src" "$dir"
+echo "updated $dir"`;
 	}
 
 	function autoUpdate(version) {
