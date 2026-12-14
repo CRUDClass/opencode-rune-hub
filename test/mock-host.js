@@ -586,6 +586,12 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	check("chime played", calls.chimes.length === 1 && calls.chimes[0].mime === "audio/wav");
 	check("power lock released", calls.released === 1);
 
+	routed = busy;
+	services.Sessions.Changed.Fire(busy);
+	routed = null;
+	services.Sessions.RoutedChanged.Fire(null);
+	check("closing the last route releases power immediately", calls.locks === 2 && calls.released === 2);
+
 	// Virtual time: the 5s ticker and its 30s sweep must actually run.
 	const refreshBefore = calls.refreshes;
 	await settle(6, 5000);
