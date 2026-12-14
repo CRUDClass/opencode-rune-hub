@@ -581,10 +581,15 @@ fetch_package "${PKG_TARBALL}${version}.tgz" || fetch_package "${PKG_TARBALL_ALT
 openssl dgst -sha512 -binary "$tmp/pkg.tgz" > "$tmp/hash"
 got=$(openssl base64 -A -in "$tmp/hash")
 [ "$got" = "${integrity.slice(7)}" ] || { echo 'checksum mismatch' >&2; exit 6; }
-tar -xzf "$tmp/pkg.tgz" -C "$tmp" package/init.js package/plugin.toml package/icons
+tar -xzf "$tmp/pkg.tgz" -C "$tmp" package/init.js package/plugin.toml package/icons/hub.svg
 src="$tmp/package"
 complete "$src" || { echo 'invalid plugin package' >&2; exit 4; }
 if command -v node >/dev/null 2>&1; then node --check "$src/init.js"; fi
+for item in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+  [ -e "$item" ] || [ -L "$item" ] || continue
+  case "$item" in */init.js|*/plugin.toml|*/icons) continue;; esac
+  cp -RPp "$item" "$src/"
+done
 mv "$dir" "$tmp/old"
 mv "$src" "$dir"
 echo "updated $dir"`;
