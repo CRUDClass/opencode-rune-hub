@@ -4,6 +4,7 @@ const fs = require("fs");
 const vm = require("vm");
 const path = require("path");
 
+const update = process.argv.includes("--auto") ? require("./update")() : null;
 const now = 1_700_000_000_000;
 let clock = now;
 let failures = 0;
@@ -247,7 +248,7 @@ const services = {
 			};
 		},
 	},
-	Http: { FetchAsync: async () => ({ ok: true, json: { version: "9.9.9", dist: { shasum: "0123456789abcdef0123456789abcdef01234567" } } }) },
+	Http: { FetchAsync: async () => ({ ok: true, json: { version: "9.9.9", dist: { integrity: update?.integrity || "sha512-" + "A".repeat(86) + "==" } } }) },
 	Process: {
 		RunAsync: async (spec) => {
 			calls.runs.push(spec);
@@ -366,6 +367,13 @@ async function settle(rounds, stepMs) {
 }
 
 (async () => {
+	if (update) {
+		await settle(5, 1000);
+		require("node:assert/strict").equal(calls.runs.length, 1, "expected one automatic update");
+		update.verify(calls.runs[0]);
+		console.log("automatic update checks passed");
+		return;
+	}
 	// The startup check sees 9.9.9 available; with the pref off it must announce, not install.
 	prefs.Set({ autoUpdate: false });
 	await settle(5);
@@ -613,7 +621,7 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	check("script finds the plugin by id", script.includes("id = \"opencode-hub\""));
 	check("script fetches the published tarball", script.includes("opencode-rune-hub-9.9.9.tgz"));
 	check("script checks the version before moving", script.includes("const VERSION = \"9.9.9\""));
-	check("script checks the tarball checksum", script.includes("checksum mismatch") && script.includes("0123456789abcdef0123456789abcdef01234567"));
+	check("script checks the tarball checksum", script.includes("checksum mismatch") && script.includes("A".repeat(86) + "=="));
 	check("failure stays visible", texts(calls.settings.render()).includes("no installed plugin folder"), texts(calls.settings.render()));
 	check("failure raises no toast", !calls.toasts.some((toast) => String(toast.title).startsWith("Installed")));
 
