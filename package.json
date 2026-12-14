@@ -1,6 +1,6 @@
 {
   "name": "opencode-rune-hub",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "The routed session at a glance: status, model, context, cost, agents, changes, todos, turn receipts and a live turn trace — bar, panel, footer and title chip.",
   "license": "MIT",
   "author": "CRUDClass",
@@ -30,7 +30,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/mock-host.js",
+    "test": "node test/mock-host.js && node test/mock-host.js --auto && sh test/install.sh",
     "version:check": "node scripts/version-check.js",
     "version:sync": "node scripts/version-check.js --sync",
     "prepack": "node scripts/version-check.js"

@@ -22,6 +22,11 @@ module.exports = function fixture() {
 	const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(pkg)).digest("base64");
 	fs.writeFileSync(path.join(home, "curl"), `#!/bin/sh
 case "$*" in *registry.npmjs.org*) exit 28;; esac
+if [ -f "$HOME/window" ]; then
+  mv "$HOME/window" "$HOME/second"
+  /bin/sh "$HOME/second" 2>"$HOME/second.log"
+  echo "$?" > "$HOME/second.status"
+fi
 while [ "$1" != -o ]; do shift; done
 cp "$HOME/release.tgz" "$2"
 `, { mode: 0o755 });
@@ -55,10 +60,15 @@ exec /bin/mv "$@"
 		fs.unlinkSync(mv);
 		const note = path.join(dir, "local-note");
 		fs.writeFileSync(note, "preserve");
+		fs.writeFileSync(path.join(home, "window"), script);
 		const ok = run();
+		assert.equal(fs.readFileSync(path.join(home, "second.status"), "utf8").trim(), "7");
 		assert.equal(ok.status, 0, ok.stderr);
 		assert.equal(icon(), "9.9.9");
 		assert.ok(fs.existsSync(note), "removed unrelated files");
+		fs.unlinkSync(path.join(dir, "icons/hub.svg"));
+		assert.equal(run().status, 0);
+		assert.equal(icon(), "9.9.9");
 		assert.match(run().stdout, /already/);
 	}
 	return { integrity, verify };

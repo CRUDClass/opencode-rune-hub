@@ -22,7 +22,7 @@ One window plugin, four surfaces, one snapshot — the bar, the panel, the assis
 - **Feedback** — a notification when a turn finishes while the window is in the background, a two-tone chime synthesised in the plugin (no audio asset), and a keep-awake lock while the session is busy. Each has its own switch.
 - **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode, text size and motion (full / quiet / off). Motion follows the app’s reduce-motion setting; quiet keeps only layout transitions.
   - **Live** — refreshes on session and route changes; a 5 s ticker keeps the busy panel moving and a 30 s sweep re-reads changes, todos and receipts. No polling of the model.
-- **No telemetry** — the only network request is one optional registry lookup for the version check. Every status number comes from Rune's local session API, settings live in the host's plugin store.
+- **No telemetry** — the optional update check contacts npm. Installing an update downloads the release from npm or its mirror. Every status number comes from Rune's local session API, settings live in the host's plugin store.
 
 ## Requirements
 
@@ -50,7 +50,7 @@ git clone https://gitcode.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode
 | Linux | `~/.local/share/rune-opencode/plugins/opencode-hub` |
 | Windows | `%APPDATA%\rune-opencode\plugins\opencode-hub` |
 
-`install.sh` copies `init.js`, `plugin.toml` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or the docs. With no argument it picks the Linux or macOS path above from `uname`; pass a path as the first argument to override. On Windows copy those three entries by hand.
+`install.sh` refuses symlink targets and nonempty folders without a matching plugin manifest. It copies `init.js`, `plugin.toml` and `icons/`, and deletes anything else in the target — the installed folder holds only what the plugin reads, never `.git` or the docs. With no argument it picks the Linux or macOS path above from `uname`; pass a path as the first argument to override. On Windows copy those three entries by hand.
 
 No clone? Install the published package instead — `npm pack opencode-rune-hub`, `tar -xzf opencode-rune-hub-<version>.tgz`, then `./package/install.sh`. Pass a target as the first argument to install somewhere else.
 
@@ -86,7 +86,7 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 The plugin ships its own version number (a folder plugin cannot read its own `plugin.toml`), so it can tell you when npm has a newer release.
 
 - On startup it asks the npm registry for the latest published version, once, and draws a **new version** badge in the panel header when there is one. Turn the lookup off in **Settings › Hub › Check for updates**.
-- With **Install updates automatically** on (the default) it then installs that release by itself: the running window keeps its copy, and Rune loads the new files at the next start. The install is one supervised `/bin/sh` run that finds the plugin folder by `plugin.toml`, downloads the tarball from npm (npmmirror as fallback), checks the version written inside it, parses it with `node --check` when node is on `PATH`, then replaces `init.js`, `plugin.toml` and `icons/`. A failed install changes nothing and is reported on the version row.
+- With **Install updates automatically** on (the default) it then installs that release by itself: the running window keeps its copy, and Rune loads the new files at the next start. The install is one supervised `/bin/sh` run that finds the plugin folder by `plugin.toml`, downloads the tarball from npm (npmmirror as fallback), checks the version written inside it, parses it with `node --check` when node is on `PATH`, then replaces `init.js`, `plugin.toml` and `icons/`. Updates require OpenSSL to verify npm’s SHA-512 digest. The updater stages a complete folder beside the plugin, prevents overlapping installs and restores the previous folder if the swap fails. If a forced shutdown interrupts the swap, check the sibling `.opencode-hub-update/old` backup before retrying.
 - **Settings › Hub › Version** shows the running version, the last check, and either **Install** (runs the same install on demand), **Check** (re-runs the lookup) or **Installed** with a reminder to restart. The row also carries the last install error.
 - **Open npm** (badge) opens the package page.
 
