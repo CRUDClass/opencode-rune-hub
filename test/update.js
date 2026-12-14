@@ -35,6 +35,19 @@ cp "$HOME/release.tgz" "$2"
 		assert.match(bad.stderr, /checksum mismatch/);
 		assert.equal(icon(), "0.1.0");
 		fs.truncateSync(pkg, fs.statSync(pkg).size - 3);
+		// Fail the final rename once, but allow the backup to be restored.
+		const mv = path.join(home, "mv");
+		fs.writeFileSync(mv, `#!/bin/sh
+if [ "$2" = "$XDG_DATA_HOME/rune-opencode/plugins/opencode-hub" ] && [ ! -e "$HOME/failed" ]; then
+  touch "$HOME/failed"
+  exit 1
+fi
+exec /bin/mv "$@"
+`, { mode: 0o755 });
+		assert.notEqual(run().status, 0, "reported success after interrupted swap");
+		assert.equal(icon(), "0.1.0");
+		assert.match(fs.readFileSync(path.join(dir, "init.js"), "utf8"), /0\.1\.0/);
+		fs.unlinkSync(mv);
 		const ok = run();
 		assert.equal(ok.status, 0, ok.stderr);
 		assert.equal(icon(), "9.9.9");
