@@ -2840,7 +2840,10 @@ module.exports = plugin.defineWindow((ctx) => {
 		});
 	} catch (_) {}
 	try {
-		sessions.RoutedChanged.Connect(refresh);
+		sessions.RoutedChanged.Connect((session) => {
+			syncPower(session);
+			refresh();
+		});
 	} catch (_) {}
 	try {
 		timeline.Changed.Connect(() => {
@@ -2889,12 +2892,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		let ticks = 0;
 		while (!stopped) {
 			await task.wait(5);
+			if (stopped) break;
 			try {
 				const routed = sessions.Routed();
-				if (routed) {
-					watchSession(routed);
-					syncPower(routed);
-				}
+				syncPower(routed);
+				if (routed) watchSession(routed);
 				if (!stopped && routed?.busy) panel.Refresh();
 			} catch (_) {}
 			if (stopped) break;
