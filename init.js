@@ -508,7 +508,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	// The check asks the registry for the published version once per window. A newer release is
 	// then installed in place (see autoUpdate below), or offered as the package page when the
 	// host cannot run a program.
-	const updateState = { state: "idle", latest: null, error: null, checkedAt: 0, shasum: null, applied: null, applying: false, autoError: null };
+	const updateState = { state: "idle", latest: null, error: null, checkedAt: 0, integrity: null, applied: null, applying: false, autoError: null };
 
 	function semverNewer(a, b) {
 		const parts = (v) => String(v || "").replace(/^v/i, "").split("-")[0].split(".").map((n) => Number(n) || 0);
@@ -546,10 +546,11 @@ module.exports = plugin.defineWindow((ctx) => {
 		return out.map((dir) => '"' + dir.replace(/"/g, "") + '"').join(" ");
 	}
 
-	function updateScript(version, sha1) {
+	function updateScript(version, integrity) {
 		if (!/^[0-9A-Za-z.+-]+$/.test(String(version || ""))) return null;
 		const q = '"' + version + '"';
-		const sum = /^[0-9a-f]{40}$/.test(String(sha1 || "")) ? sha1 : "";
+		const sum = /^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity) ? integrity.slice(7) : "";
+		if (!sum) return "echo 'missing npm SHA-512 integrity' >&2; exit 6";
 		return [
 			"set -eu",
 			"dir=",
@@ -561,8 +562,9 @@ module.exports = plugin.defineWindow((ctx) => {
 			"tmp=$(mktemp -d)",
 			"trap 'rm -rf \"$tmp\"' EXIT",
 			"curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o \"$tmp/pkg.tgz\" " + '"' + PKG_TARBALL + version + '.tgz" || curl -fsSL --max-time 60 --retry 2 --retry-delay 1 -o "$tmp/pkg.tgz" ' + '"' + PKG_TARBALL_ALT + version + '.tgz"',
-			"if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 1 \"$tmp/pkg.tgz\" | cut -d' ' -f1); elif command -v sha1sum >/dev/null 2>&1; then got=$(sha1sum \"$tmp/pkg.tgz\" | cut -d' ' -f1); else got=; fi",
-			(sum ? "[ -z \"$got\" ] || [ \"$got\" = \"" + sum + "\" ] || { echo 'checksum mismatch' >&2; exit 6; }" : ": checksum not published"),
+			'openssl dgst -sha512 -binary "$tmp/pkg.tgz" > "$tmp/hash"',
+			'got=$(openssl base64 -A -in "$tmp/hash")',
+			'[ "$got" = "' + sum + '" ] || { echo "checksum mismatch" >&2; exit 6; }',
 			"mkdir \"$tmp/x\"",
 			"tar -xzf \"$tmp/pkg.tgz\" -C \"$tmp/x\"",
 			"src=\"$tmp/x/package\"",
@@ -580,7 +582,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	function autoUpdate(version) {
 		if (!proc || !version || updateState.applying) return Promise.resolve();
 		if (updateState.applied === version) return Promise.resolve();
-		const script = updateScript(version, updateState.shasum);
+		const script = updateScript(version, updateState.integrity);
 		if (!script) return Promise.resolve();
 		updateState.applying = true;
 		updateState.autoError = null;
@@ -637,7 +639,7 @@ module.exports = plugin.defineWindow((ctx) => {
 					throw new Error((res && (res.error || "HTTP " + res.status)) || "no response");
 				}
 				updateState.latest = latest;
-				updateState.shasum = (body && body.dist && body.dist.shasum) || null;
+				updateState.integrity = (body && body.dist && body.dist.integrity) || null;
 				updateState.error = null;
 				updateState.state = semverNewer(latest, VERSION) ? "available" : "current";
 				// A newer release is installed here rather than merely announced; the row keeps
