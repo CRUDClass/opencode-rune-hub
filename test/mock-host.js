@@ -66,6 +66,32 @@ function walk(node, visit) {
 
 const texts = (node) => collect(node).join(" ");
 
+// The host hands a panel render a view; Memo rebuilds only when the version changes.
+function viewStub() {
+	const cache = new Map();
+	const view = {
+		dark: true,
+		reducedMotion: false,
+		builds: 0,
+		Memo(key, version, build) {
+			const hit = cache.get(key);
+			if (hit && hit.version === version) return hit.node;
+			view.builds++;
+			const node = build();
+			cache.set(key, { version, node });
+			return node;
+		},
+		Handler: (fn) => fn,
+	};
+	return view;
+}
+
+function hashPixels(pixels) {
+	let h = 2166136261;
+	for (let i = 0; i < pixels.length; i += 7) h = Math.imul(h ^ pixels[i], 16777619) >>> 0;
+	return h;
+}
+
 // ---- fixtures ----------------------------------------------------------------
 const t0 = now - 60_000;
 const session = {
@@ -197,10 +223,13 @@ const diffDoc = {
 	Close() { this.closed = true; },
 };
 
-const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, prefsGets: 0, userFetches: 0, runs: [] };
+const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, prefsGets: 0, userFetches: 0, runs: [], surfaces: [], uploads: [], releases: [] };
 let routed = session;
 let failUser = false;
-let panelState = "open";
+let panelState = "visible";
+let allowSurface = true;
+let surfaceSeq = 0;
+let onUpload = null;
 let processResult = { ok: true, code: 0, stdout: "updated /tmp/plugins/opencode-hub", stderr: "", timedOut: false };
 
 const services = {
@@ -263,7 +292,26 @@ const services = {
 			return processResult;
 		},
 	},
-	Images: { FromSvg: () => "img-1", Release: () => {} },
+	Images: {
+		FromSvg: () => "img-1",
+		CreateSurface: (w, h) => {
+			if (!allowSurface) return null;
+			const id = "surf-" + ++surfaceSeq;
+			calls.surfaces.push({ id, w, h });
+			return id;
+		},
+		UpdateRgba: (id, pixels, w, h) => {
+			if (!allowSurface) return false;
+			const hash = hashPixels(pixels);
+			calls.uploads.push({ id, w, h, hash });
+			// Only the newest picture is kept: a check that counts a colour reads it right away.
+			calls.lastUpload = { hash, w, pixels: pixels.slice() };
+			// The host redraws the panel on the next frame after a surface upload, never inside it.
+			if (onUpload) setTimeout(() => { try { onUpload(id); } catch (_) {} }, 0);
+			return true;
+		},
+		Release: (id) => calls.releases.push(id),
+	},
 	Embeds: { Available: () => false, Changed: signal(), Message: signal() },
 	Theme: { IsDark: () => true, Resolve: () => "#202020", Changed: signal() },
 	App: { ReducedMotion: () => false, ReducedMotionChanged: signal() },
@@ -395,15 +443,17 @@ async function settle(rounds, stepMs) {
 
 	const panelSpec = calls.panes.find((p) => p.id === "hub" && p.render);
 	check("panel registered", !!panelSpec);
-	let panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	const panelView = viewStub();
+	const panelRender = (sessionId, width) => panelSpec.render(panelView, { sessionId, width: width || 320 });
+	let panel = panelRender("ses_1");
 	await settle(6);
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	check("panel renders", !!panel);
 	const getsBefore = calls.prefsGets;
-	panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panelRender("ses_1");
 	check("panel reads stored preferences once, not per lookup", calls.prefsGets - getsBefore <= 1, String(calls.prefsGets - getsBefore));
 	await settle(3, 1000);
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	check("startup version check surfaces the published version", texts(panel).includes("9.9.9"), texts(panel));
 	check("panel shows workflow", texts(panel).includes("Workflow") || texts(panel).includes("任务工作流"), texts(panel));
 	const workflowTicks = [];
@@ -428,7 +478,7 @@ async function settle(rounds, stepMs) {
 	const scrollBefore = calls.scrolled.length;
 	workflowTicks[0].props.onPress();
 	check("workflow selection does not jump the conversation", calls.scrolled.length === scrollBefore, JSON.stringify(calls.scrolled.slice(scrollBefore)));
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	let pickedHero = null;
 	const pickedTicks = [];
 	walk(panel, (node) => {
@@ -444,7 +494,7 @@ async function settle(rounds, stepMs) {
 	});
 	check("selected step is not repeated in the recent list", !pickedRecentKeys.includes("hub-trace-recent-msg_w1"), JSON.stringify(pickedRecentKeys));
 	pickedTicks[0].props.onPress();
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	let clearedHero = null;
 	const clearedTicks = [];
 	walk(panel, (node) => {
@@ -461,7 +511,7 @@ async function settle(rounds, stepMs) {
 	check("workflow keeps every call in the header", texts(panel).includes("6 calls"), texts(panel));
 	check("workflow can open the whole turn", !!workflowToggle && typeof workflowToggle.props.onPress === "function");
 	workflowToggle.props.onPress();
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	const expandedSteps = [];
 	let expandedScroll = null;
 	walk(panel, (node) => {
@@ -474,7 +524,7 @@ async function settle(rounds, stepMs) {
 	check("expanded workflow keeps the current step in view", !!expandedScroll && expandedScroll.props.stickBottom === true);
 	check("expanded workflow keeps every call", texts(panel).includes("todowrite") && texts(panel).includes("execute") && texts(panel).includes("grep") && texts(panel).includes("magpie.call_tool"), texts(panel));
 	expandedSteps[1].props.onPress();
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	let expandedPickedHero = null;
 	const pickedRows = [];
 	walk(panel, (node) => {
@@ -484,21 +534,21 @@ async function settle(rounds, stepMs) {
 	});
 	check("clicking an expanded step selects it", pickedRows[1].props.key === "hub-trace-step-msg_w2" && pickedRows[1].props.fill === "surface-2", JSON.stringify(pickedRows.map((node) => [node.props.key, node.props.fill])));
 	pickedRows[1].props.onPress();
-	panel = panelSpec.render(null, { sessionId: "ses_1", width: 320 });
+	panel = panelRender("ses_1");
 	const clearedRows = [];
 	walk(panel, (node) => { if (String(node.props?.key || "").indexOf("hub-trace-step-") === 0) clearedRows.push(node); });
 	check("clicking an expanded step again clears it", clearedRows.every((node) => !node.props.fill), JSON.stringify(clearedRows.map((node) => node.props.fill)));
-	panelSpec.render(null, { sessionId: "ses_idle", width: 320 });
-	panelSpec.render(null, { sessionId: "ses_error", width: 320 });
-	panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
+	panelRender("ses_idle");
+	panelRender("ses_error");
+	panelRender("ses_wait");
 	await settle(8);
-	const idlePanel = panelSpec.render(null, { sessionId: "ses_idle", width: 320 });
+	const idlePanel = panelRender("ses_idle");
 	check("idle workflow shows the finished step", texts(idlePanel).includes("README.md") && texts(idlePanel).includes("Done"), texts(idlePanel));
 	check("idle workflow does not claim to be running", !texts(idlePanel).includes("Running"), texts(idlePanel));
-	const errorPanel = panelSpec.render(null, { sessionId: "ses_error", width: 320 });
+	const errorPanel = panelRender("ses_error");
 	check("failed turn names the failure", texts(errorPanel).includes("npm test") && texts(errorPanel).includes("Failed"), texts(errorPanel));
 	check("failed turn keeps the tool error", texts(errorPanel).includes("Command failed: exit 1"), texts(errorPanel));
-	const waitPanel = panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
+	const waitPanel = panelRender("ses_wait");
 	check("waiting turn asks for permission", texts(waitPanel).includes("rm -rf build") && texts(waitPanel).includes("Waiting for permission"), texts(waitPanel));
 	check("waiting turn is not drawn as running", !texts(waitPanel).includes("Running"), texts(waitPanel));
 	const waitTicks = [];
@@ -507,7 +557,7 @@ async function settle(rounds, stepMs) {
 	});
 	check("waiting turn offers a step to select", waitTicks.length >= 1, String(waitTicks.length));
 	waitTicks[0].props.onPress();
-	const waitSelected = panelSpec.render(null, { sessionId: "ses_wait", width: 320 });
+	const waitSelected = panelRender("ses_wait");
 	check("selecting a step keeps the permission prompt", texts(waitSelected).includes("Waiting for permission"), texts(waitSelected));
 	check("selecting a step does not redraw the waiting turn as running", !texts(waitSelected).includes("Running"), texts(waitSelected));
 	let waitTick = null;
@@ -518,12 +568,12 @@ async function settle(rounds, stepMs) {
 	calls.userFetches = 0;
 	failUser = true;
 	routed = stormSession;
-	panelSpec.render(null, { sessionId: "ses_storm", width: 320 });
+	panelRender("ses_storm");
 	await settle(2);
 	const firstFetch = calls.userFetches;
 	check("a failed directory fetch is attempted", firstFetch >= 1, String(firstFetch));
-	panelSpec.render(null, { sessionId: "ses_storm", width: 320 });
-	panelSpec.render(null, { sessionId: "ses_storm", width: 320 });
+	panelRender("ses_storm");
+	panelRender("ses_storm");
 	await settle(2);
 	check("a failed directory fetch is throttled for a minute", calls.userFetches === firstFetch, String(firstFetch) + " -> " + String(calls.userFetches));
 	failUser = false;
@@ -564,6 +614,162 @@ check("directory scrolls inside its module", !!(recentScroll && recentScroll.pro
 check("changes scroll inside their module", !!(changesScroll && changesScroll.props.scrollY === true));
 check("todos scroll inside their module", !!(todosScroll && todosScroll.props.scrollY === true));
 
+	const byKey = (root, key) => {
+		let found;
+		walk(root, (node) => { if (node.props?.key === key) found = node; });
+		return found;
+	};
+	const petId = {};
+	let lastRendered = null;
+	const petPanel = (sessionId, width) => {
+		lastRendered = sessionId;
+		const view = panelRender(sessionId, width);
+		const node = byKey(view, "hub-hamster-surface");
+		if (node) petId[sessionId] = node.props.image;
+		return view;
+	};
+	// A surface upload makes the real host redraw the panel that shows it; the harness redraws
+	// the one panel it last drew, the way only one panel is on screen.
+	let redrawOnUpload = true;
+	onUpload = (id) => {
+		if (!redrawOnUpload || !lastRendered || petId[lastRendered] !== id) return;
+		panelRender(lastRendered, 320);
+	};
+	const pet = (view) => byKey(view, "hub-hamster");
+	const lastFrame = (sessionId) => {
+		const list = calls.uploads.filter((u) => u.id === petId[sessionId]);
+		return list.length ? list[list.length - 1].hash : null;
+	};
+
+	// A host that refuses a surface must keep the old renderer, art and all.
+	allowSurface = false;
+	const boxed = pet(petPanel("ses_1", 300));
+	const boxScene = byKey(boxed, "hub-hamster-running");
+	let hasButton = false;
+	walk(boxed, (node) => { if (node.kind === "button") hasButton = true; });
+	check("a host without a surface falls back to fine-pixel boxes", !!byKey(boxed, "hub-hamster-ranch")
+		&& !!boxScene && boxScene.children.every((row) => row.props.h <= 2) && !texts(boxed).trim() && !hasButton,
+		JSON.stringify(boxed && boxed.props));
+	allowSurface = true;
+
+	const surfaceNode = byKey(pet(petPanel("ses_1")), "hub-hamster-surface");
+	const created = calls.surfaces[calls.surfaces.length - 1];
+	check("the habitat is one GPU surface at two pixels per point", !!surfaceNode && !!created
+		&& surfaceNode.props.image === created.id && created.h === 256 && created.w % 4 === 0
+		&& surfaceNode.props.h === 128 && surfaceNode.props.w === created.w / 2
+		&& surfaceNode.props.fit === "fill" && typeof surfaceNode.props.onPointerDown === "function",
+		JSON.stringify([created, surfaceNode && surfaceNode.props]));
+
+	const runningHash = lastFrame("ses_1");
+	petPanel("ses_wait");
+	const waitingHash = lastFrame("ses_wait");
+	petPanel("ses_idle");
+	const sleepingHash = lastFrame("ses_idle");
+	check("the habitat follows session status", new Set([runningHash, waitingHash, sleepingHash]).size === 3,
+		[runningHash, waitingHash, sleepingHash].join(" / "));
+
+	petPanel("ses_1");
+	const uploadsBefore = calls.uploads.length;
+	const refreshesBefore = calls.refreshes;
+	const buildsBefore = panelView.builds;
+	const strideBefore = lastFrame("ses_1");
+	await settle(1, 250);
+	check("the running hamster animates on the GPU", calls.uploads.length > uploadsBefore && lastFrame("ses_1") !== strideBefore,
+		String(calls.uploads.length - uploadsBefore));
+	check("an animating hamster costs no panel refresh and no body rebuild",
+		calls.refreshes === refreshesBefore && panelView.builds === buildsBefore,
+		[calls.refreshes - refreshesBefore, panelView.builds - buildsBefore].join(" / "));
+	const buildsIdle = panelView.builds;
+	for (let i = 0; i < 4; i++) petPanel("ses_1");
+	check("a redraw the host starts on its own rebuilds nothing", panelView.builds === buildsIdle,
+		String(panelView.builds - buildsIdle));
+
+	redrawOnUpload = false;
+	const quietRefreshes = calls.refreshes;
+	await settle(4, 200);
+	check("a host that never redraws on an upload is asked to", calls.refreshes > quietRefreshes,
+		String(calls.refreshes - quietRefreshes));
+	redrawOnUpload = true;
+
+	const runningHashes = new Set();
+	for (let i = 0; i < 5; i++) {
+		await settle(1, 200);
+		runningHashes.add(lastFrame("ses_1"));
+	}
+	const beforeBite = lastFrame("ses_1");
+	surfaceNode.props.onPointerDown({});
+	petPanel("ses_1");
+	const biteHashes = new Set([lastFrame("ses_1")]);
+	await settle(1, 200);
+	biteHashes.add(lastFrame("ses_1"));
+	check("the hamster chews when the habitat is pressed", biteHashes.size === 2 && !biteHashes.has(beforeBite),
+		[...biteHashes].join(" / "));
+	petPanel("ses_wait");
+	check("feeding one session leaves another alone", lastFrame("ses_wait") === waitingHash, String(lastFrame("ses_wait")));
+	petPanel("ses_1");
+	await settle(3, 600);
+	petPanel("ses_1");
+	check("the bite ends and the wheel returns", runningHashes.has(lastFrame("ses_1")) && !biteHashes.has(lastFrame("ses_1")),
+		String(lastFrame("ses_1")));
+
+	const togglePet = byKey(calls.settings.render(), "hub-switch-showHamster");
+	let hamsterOk = !!togglePet;
+	if (togglePet) {
+		togglePet.props.onChange({ checked: false });
+		hamsterOk = hamsterOk && !pet(petPanel("ses_1"));
+		togglePet.props.onChange({ checked: true });
+		hamsterOk = hamsterOk && !!pet(petPanel("ses_1"));
+	}
+	check("directory hamster can be hidden", hamsterOk);
+
+	routed = idleSession;
+	petPanel("ses_idle");
+	const sleepBefore = lastFrame("ses_idle");
+	await settle(1, 1200);
+	check("the idle hamster breathes", lastFrame("ses_idle") !== sleepBefore, String(lastFrame("ses_idle")));
+	panelState = "closed";
+	petPanel("ses_idle");
+	const closedUploads = calls.uploads.length;
+	await settle(2, 1200);
+	check("a closed habitat stops animating", calls.uploads.length === closedUploads,
+		String(calls.uploads.length - closedUploads));
+
+	// A closed habitat still repaints when the hour changes, and the same hour always paints the
+	// same picture: the wall clock, not a setting, picks the palette.
+	const paint = (sessionId) => {
+		const before = calls.uploads.length;
+		petPanel(sessionId);
+		const fresh = calls.uploads.slice(before).filter((u) => u.id === petId[sessionId]);
+		return fresh.length ? fresh[fresh.length - 1].hash : null;
+	};
+	clock = new Date(2024, 0, 2, 12, 0, 0).getTime();
+	const noon = paint("ses_1");
+	clock = new Date(2024, 0, 2, 23, 0, 0).getTime();
+	const night = paint("ses_1");
+	clock = new Date(2024, 0, 3, 12, 0, 0).getTime();
+	const noonAgain = paint("ses_1");
+	check("the habitat follows the wall clock", !!noon && !!night && noon !== night && noonAgain === noon,
+		[noon, night, noonAgain].join(" / "));
+
+	panelState = "visible";
+	routed = session;
+	const reducedMotion = services.App.ReducedMotion;
+	services.App.ReducedMotion = () => true;
+	petPanel("ses_1");
+	const stillUploads = calls.uploads.length;
+	await settle(2, 250);
+	check("the hamster respects reduced motion", calls.uploads.length === stillUploads,
+		String(calls.uploads.length - stillUploads));
+	services.App.ReducedMotion = reducedMotion;
+	check("the pet stays hidden when the directory is disabled", (() => {
+		const before = prefs.Get();
+		prefs.Set({ ...before, showTurns: false });
+		const hidden = !pet(petPanel("ses_1"));
+		prefs.Set(before);
+		return hidden;
+	})());
+
+
 	const settings = calls.settings.render();
 	check("settings renders", !!settings);
 	check("settings shows feedback section", texts(settings).includes("Feedback"));
@@ -591,23 +797,27 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	check("dialog renders diff view", !!dialogView && walkFind(dialogView, (n) => n.kind === "diffView"));
 	check("dialog shows the document's totals", !!dialogView && texts(dialogView).includes("2 +48 −8"));
 
+	// Reset the lock held by the earlier virtual busy session before testing a fresh turn.
+	routed = null;
+	services.Sessions.RoutedChanged.Fire(null);
+	const { locks, released } = calls;
 	// Turn completion: notification + chime + power release.
 	const busy = Object.assign({}, session, { busy: true, status: "busy", updated: now - 500 });
 	routed = busy;
 	services.Sessions.Changed.Fire(busy);
-	check("power lock taken", calls.locks === 1);
+	check("power lock taken", calls.locks === locks + 1);
 	const idle = Object.assign({}, busy, { busy: false, status: "idle", updated: now });
 	routed = idle;
 	services.Sessions.Changed.Fire(idle);
 	check("notification fired", calls.notifications.length === 1 && calls.notifications[0].sound === false);
 	check("chime played", calls.chimes.length === 1 && calls.chimes[0].mime === "audio/wav");
-	check("power lock released", calls.released === 1);
+	check("power lock released", calls.released === released + 1);
 
 	routed = busy;
 	services.Sessions.Changed.Fire(busy);
 	routed = null;
 	services.Sessions.RoutedChanged.Fire(null);
-	check("closing the last route releases power immediately", calls.locks === 2 && calls.released === 2);
+	check("closing the last route releases power immediately", calls.locks === locks + 2 && calls.released === released + 2);
 
 	// Virtual time: the 5s ticker and its 30s sweep must actually run.
 	const refreshBefore = calls.refreshes;
@@ -641,6 +851,57 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	check("success toasts the version", calls.toasts.some((toast) => String(toast.title).startsWith("Installed") && String(toast.title).includes("9.9.9")), JSON.stringify(calls.toasts.map((toast) => toast.title)));
 	check("settings asks for a restart", texts(calls.settings.render()).includes("Restart Rune to load it"), texts(calls.settings.render()));
 	check("installed row stops installing", !press(calls.settings.render(), "Install"));
+
+	// Ambient life: fireflies at night, rain on a failed turn, a flower per finished turn. All of
+	// it rides on the pose frame, so the same state always paints the same picture.
+	const ink = (hash, rgb) => {
+		const upload = calls.lastUpload;
+		if (!upload || upload.hash !== hash) return -1;
+		let count = 0;
+		for (let i = 0; i < upload.pixels.length; i += 4) {
+			if (upload.pixels[i] === rgb[0] && upload.pixels[i + 1] === rgb[1] && upload.pixels[i + 2] === rgb[2]) count++;
+		}
+		return count;
+	};
+	clock = new Date(2024, 0, 3, 23, 0, 0).getTime();
+	const firefliesNight = ink(paint("ses_idle"), [230, 245, 138]);
+	clock = new Date(2024, 0, 3, 12, 0, 0).getTime();
+	const firefliesDay = ink(paint("ses_idle"), [230, 245, 138]);
+	check("fireflies come out at night", firefliesNight > 0 && firefliesDay === 0,
+		[firefliesNight, firefliesDay].join(" / "));
+
+	const rainy = paint("ses_error");
+	const rainOnError = ink(rainy, [143, 169, 190]);
+	errorSession.status = "idle";
+	const rainWhenIdle = ink(paint("ses_error"), [143, 169, 190]);
+	errorSession.status = "error";
+	const rainyAgain = paint("ses_error");
+	check("a failed turn rains on the habitat", rainOnError > 0 && rainWhenIdle === 0 && rainyAgain === rainy,
+		[rainOnError, rainWhenIdle, rainyAgain === rainy].join(" / "));
+
+	// The surface is wider than the landscape and pads both sides. A drop at the edge must stop
+	// at the landscape, or it paints a pale tail into the padding.
+	const rainyUpload = calls.lastUpload;
+	const fine = rainyUpload.w / 4;
+	const landscapeLeft = Math.floor((fine - 96) / 2) * 4;
+	let rainOutside = 0;
+	for (let i = 0; i < rainyUpload.pixels.length; i += 4) {
+		const column = (i / 4) % rainyUpload.w;
+		if (rainyUpload.pixels[i] === 143 && rainyUpload.pixels[i + 1] === 169 && rainyUpload.pixels[i + 2] === 190
+			&& (column < landscapeLeft || column >= landscapeLeft + 96 * 4)) rainOutside++;
+	}
+	check("rain stays inside the landscape", landscapeLeft > 0 && rainOutside === 0,
+		[fine, landscapeLeft, rainOutside].join(" / "));
+
+	const beforeTurn = lastFrame("ses_idle");
+	const base = services.Sessions.Get("ses_idle");
+	services.Sessions.Changed.Fire(Object.assign({}, base, { busy: true, status: "busy" }));
+	services.Sessions.Changed.Fire(Object.assign({}, base, { busy: false, status: "idle", updated: (base.updated || 0) + 1 }));
+	const afterTurn = paint("ses_idle");
+	petPanel("ses_idle");
+	check("a finished turn grows the habitat", !!beforeTurn && !!afterTurn && afterTurn !== beforeTurn
+		&& lastFrame("ses_idle") === afterTurn,
+		[beforeTurn, afterTurn, lastFrame("ses_idle")].join(" / "));
 
 	console.log(failures ? "\n" + failures + " failure(s)" : "\nall checks passed");
 	process.exitCode = failures ? 1 : 0;

@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.7.3";
+const VERSION = "0.8.0";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -58,6 +58,9 @@ const STR = {
 		"row.agentsDesc": "List child sessions working under this one.",
 		"row.recent": "Turns directory",
 		"row.recentDesc": "All requests; click one to jump to that round.",
+		"row.hamster": "Directory hamster",
+		"row.hamsterDesc": "Show the hamster below the turns directory.",
+		"hamster.feed": "Click to feed a seed",
 		"row.lang": "Language",
 		"row.langDesc": "Language of the bar, panel and this page.",
 		"row.fontMono": "Monospace",
@@ -199,6 +202,9 @@ const STR = {
 		"row.agentsDesc": "列出当前会话下运行的子会话。",
 		"row.recent": "对话目录",
 		"row.recentDesc": "全部轮次，点击跳到该轮开头。",
+		"row.hamster": "目录仓鼠",
+		"row.hamsterDesc": "在对话目录下方显示小仓鼠。",
+		"hamster.feed": "点击喂瓜子",
 		"row.lang": "语言",
 		"row.langDesc": "状态条、面板和本页的语言。",
 		"row.fontMono": "等宽字体",
@@ -321,6 +327,7 @@ const DEFAULTS = {
 	showPanel: true,
 	showAgents: true,
 	showTurns: true,
+	showHamster: true,
 	fontMono: false,
 	fontScale: 1,
 	warnAt: 70,
@@ -366,6 +373,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
 	const http = service("Http");
 	const toast = service("Toast");
+	const images = service("Images");
 
 	let defaultLang = "en";
 	try {
@@ -374,6 +382,7 @@ module.exports = plugin.defineWindow((ctx) => {
 	} catch (_) {}
 
 	let stopped = false;
+	let panelRev = 0;
 	let settingsPage = null;
 	let confCache = null;
 
@@ -1170,6 +1179,7 @@ echo "updated $dir"`;
 
 	function finishTurn(session) {
 		if (stopped || session.parentId) return;
+		hamsterGrow(session.id);
 		const failed = session.status === "error";
 		if (conf().notifyDone && notifications) {
 			try {
@@ -1371,7 +1381,7 @@ echo "updated $dir"`;
 				// A failed or empty fetch still consumed an attempt: without the timestamp,
 				// every render would kick the same request again.
 				entry.at = now();
-				try { panel.Refresh(); } catch (_) {}
+				refreshPanel();
 			}
 		});
 	}
@@ -1494,7 +1504,7 @@ echo "updated $dir"`;
 					entry.fetching = false;
 					entry.changedAt = now() + 5000;
 					entry.next = now() + (busy ? 5000 : 30000);
-					if (!stopped) panel.Refresh();
+					if (!stopped) refreshPanel();
 				}
 			});
 		}
@@ -1751,7 +1761,7 @@ echo "updated $dir"`;
 			workflowSelected.set(key, { turnId: turnId, stepId: stepId });
 			capMap(workflowSelected, 32);
 		}
-		try { panel.Refresh(); } catch (_) {}
+		refreshPanel();
 	}
 
 	function workflowIsExpanded(s, promptId) {
@@ -1771,7 +1781,7 @@ echo "updated $dir"`;
 			workflowOpen.set(key, promptId);
 			capMap(workflowOpen, 32);
 		}
-		try { panel.Refresh(); } catch (_) {}
+		refreshPanel();
 	}
 
 	function workflowColor(status) {
@@ -2193,7 +2203,7 @@ echo "updated $dir"`;
 				item.status === "in_progress" ? txt("›", { size: TYPE.meta, color: "status-warning", noWrap: true }) : null,
 			]),
 		);
-		return ui.col({ key: "hub-todos", w: "full", gap: 5, shrink: false, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+		return ui.col({ key: "hub-todos", w: "full", gap: 6, shrink: false, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
 			section(t("todos.title"), txt(done + "/" + todos.length, { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 			ui.box({ key: "hub-todo-progress", w: "full", h: 2, minH: 2, radius: 1, fill: "surface-3", clip: true }, [
 				done > 0 ? ui.box({ key: "hub-todo-progress-fill", w: Math.max(1, filled), h: 2, fill: "status-success", pin: { left: 0, top: 0 } }) : null,
@@ -2220,7 +2230,7 @@ echo "updated $dir"`;
 				txt("↗", { size: TYPE.meta, color: "text-faint", noWrap: true }),
 			])),
 		]);
-		return ui.col({ key: "hub-changes", w: "full", gap: 2, shrink: false, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+		return ui.col({ key: "hub-changes", w: "full", gap: 6, shrink: false, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
 			head,
 			scrollBody("hub-changes-scroll", rows, { maxH: 136 }),
 			chg.files.length > 5
@@ -2252,7 +2262,7 @@ echo "updated $dir"`;
 			try {
 				doc.Changed.Connect(() => {
 					try { if (diffDialogRef) diffDialogRef.Refresh(); } catch (_) {}
-					try { panel.Refresh(); } catch (_) {}
+					refreshPanel();
 				});
 			} catch (_) {}
 		}
@@ -2366,7 +2376,7 @@ echo "updated $dir"`;
 			}
 			left += w;
 		}
-		return ui.col({ w: "full", gap: 5 }, [
+		return ui.col({ w: "full", gap: 6 }, [
 			section(t("context.lastStep"), txt(compact(total) + " tok", { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 			ui.box({ w: "full", h: 4, minH: 4, radius: 1, fill: "surface-3", clip: true }, segments),
 			ui.row({ w: "full", gap: 10, align: "center" }, parts.map((part) => txt(part.label + " " + part.pct + "%", {
@@ -2380,7 +2390,766 @@ echo "updated $dir"`;
 		]);
 	}
 
-	function renderPanel(props) {
+	const hamsterTerrain = [
+		"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+		"aaaaaaaaaafaaaaaaaaaaaaaaafaaaaaaaaaaaaaaaaaaaaa",
+		"aaaaaaaaaaaaaaaaaalaaaaaaaaaaaafaaaaalllaaaaaaaa",
+		"aaaaaaaaaafaaaaaaaaaaaaaaacaaaaaaaaalllllaaaaaaa",
+		"aaaaaaaaaaaaaaaaaaaaaaaafaaaaaaaaaaallmllaaafaaa",
+		"aaaaafffaaaaaaaaaaaaaaaaaaaaaaaaaaaaalllaaaaaaaa",
+		"cffffffffffccccccccccccccccccccccccccccccccccccc",
+		"cccccccfffffjjjcccccccccfccccccccccccccccccccccc",
+		"cccccccccccccccccccccccccccccccfffcccccccccccccc",
+		"cccckkkccccccccccccccccccccfffffffffcccccccccccc",
+		"ccckkkkkcccccccccckkcccccccckkkccccccccccccccccc",
+		"cckkkkkkkcccccccjjkqkccccckkqqkkcccccccccccccccc",
+		"cckkkkkkkcccjjjkkqqkkiciikkqkkiicccccccccccccccc",
+		"iiiqqkkkjjjjiiiiiiiijjjjjjjjiiiiiiiiiiiiiiiijjjj",
+		"jjjjrriiiiiiiiiiiiiiiiiiiiiijjjjiiiiiiiijjjjiiii",
+		"iiiiriiiiiiiivvgviiiiiiiiiiiiiiijqkkqjjjiiiikkii",
+		"iiiiriiiigggvggviiiiiigvgiiiiiiiiiiiiixxgiikkkki",
+		"iiiiriiigggvgggvgiiiivggvggiiiiiiiiiigxgvgigvggi",
+		"vvgggggvvgggggggggggggggggggggggggggvvggggggvggg",
+		"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
+		"tntonttttnnontnnotntttttttnnttttootntttttttnnttt",
+		"ttttntttttttnntttttttntttttttnntttttttntttttttnn",
+		"uuuuuuoonuuuuuunnuuuuuuunouuuuunnouuuuuuuoonuuuu",
+		"uoouuuuuuuouuuuuuuoouuuuuuuouuuuuuuoouuuuuuuouuu",
+	];
+	// Sprites are drawn on the habitat's own grid: one character is one fine pixel, so the pet
+	// and the grass share a pixel size instead of the pet reading as a sticker.
+	const SPRITE = 40;
+	const hamsterFrames = { running: 8, waiting: 6, sleeping: 8, eating: 6 };
+
+	function spriteGrid() {
+		const rows = [];
+		for (let y = 0; y < SPRITE; y++) rows.push(new Array(SPRITE).fill("."));
+		return rows;
+	}
+	// An impatient hop: the whole sprite moves up, so the feet leave the ground for a frame.
+	function lift(grid, by) {
+		for (let y = 0; y + by < grid.length; y++) grid[y] = grid[y + by];
+		for (let y = grid.length - by; y < grid.length; y++) grid[y] = new Array(SPRITE).fill(".");
+		return grid;
+	}
+
+	function dot(grid, x, y, color) {
+		const xi = Math.round(x);
+		const yi = Math.round(y);
+		if (yi >= 0 && yi < SPRITE && xi >= 0 && xi < SPRITE) grid[yi][xi] = color;
+	}
+
+	function disc(grid, cx, cy, rx, ry, color) {
+		for (let y = Math.floor(cy - ry); y <= Math.ceil(cy + ry); y++) {
+			for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
+				const dx = (x - cx) / rx;
+				const dy = (y - cy) / ry;
+				if (dx * dx + dy * dy <= 1) dot(grid, x, y, color);
+			}
+		}
+	}
+
+	function stroke(grid, x0, y0, x1, y1, color) {
+		const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+		for (let i = 0; i <= steps; i++) dot(grid, x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, color);
+	}
+
+	// One part per layer, outlined on its own, so a head still reads against the body under it.
+	function layer(grid, draw, edge, tone) {
+		const part = spriteGrid();
+		draw(part);
+		if (tone) shade(part);
+		if (edge) {
+			const ring = [];
+			const filled = (y, x) => y >= 0 && y < SPRITE && x >= 0 && x < SPRITE && part[y][x] !== ".";
+			for (let y = 0; y < SPRITE; y++) {
+				for (let x = 0; x < SPRITE; x++) {
+					if (part[y][x] === "." && (filled(y - 1, x) || filled(y + 1, x) || filled(y, x - 1) || filled(y, x + 1))) ring.push([x, y]);
+				}
+			}
+			for (const [x, y] of ring) part[y][x] = edge;
+		}
+		for (let y = 0; y < SPRITE; y++) {
+			for (let x = 0; x < SPRITE; x++) if (part[y][x] !== ".") grid[y][x] = part[y][x];
+		}
+	}
+
+	// Form shading: fur catches the light on its upper left and falls into shadow on its lower
+	// right, which is what turns a flat disc into a body. Only the mid fur tone moves, so the
+	// belly, the ears and the paws keep their own colours.
+	function shade(part) {
+		const filled = (y, x) => y >= 0 && y < SPRITE && x >= 0 && x < SPRITE && part[y][x] !== ".";
+		const lit = [];
+		const dark = [];
+		for (let y = 0; y < SPRITE; y++) {
+			for (let x = 0; x < SPRITE; x++) {
+				if (part[y][x] !== "h") continue;
+				if (!filled(y - 1, x) || !filled(y, x - 1)) lit.push([x, y]);
+				else if (!filled(y + 1, x) || !filled(y, x + 1)) dark.push([x, y]);
+			}
+		}
+		for (const [x, y] of lit) part[y][x] = "H";
+		for (const [x, y] of dark) part[y][x] = "b";
+	}
+
+	function hamsterFace(grid, cx, cy, blink) {
+		if (blink) {
+			for (const dx of [-4, -3, -2, 2, 3, 4]) dot(grid, cx + dx, cy, "b");
+		} else {
+			for (const dx of [-4, 3]) {
+				dot(grid, cx + dx, cy - 1, "W");
+				dot(grid, cx + dx + 1, cy - 1, "d");
+				dot(grid, cx + dx, cy, "d");
+				dot(grid, cx + dx + 1, cy, "d");
+			}
+		}
+		dot(grid, cx - 1, cy + 2, "P");
+		dot(grid, cx, cy + 2, "P");
+		dot(grid, cx, cy + 3, "d");
+	}
+
+	// Sitting upright, facing the viewer: the pose behind waiting and eating. The whole animal
+	// is one silhouette, so the head grows out of the body instead of sitting on it.
+	function hamsterUpright(grid, base, opts) {
+		const cx = 20;
+		const cheek = opts.chew ? 2.9 : 2.3;
+		layer(grid, (part) => {
+			disc(part, cx, base - 9, 8, 8.5, "h");
+			disc(part, cx, base - 20, 7.4, 6.4, "h");
+			disc(part, cx - 5, base - 25, 2.6, 3, "b");
+			disc(part, cx + 5, base - 25, 2.6, 3, "b");
+			disc(part, cx - 5, base - 1, 2.6, 1.5, "b");
+			disc(part, cx + 5, base - 1, 2.6, 1.5, "b");
+		}, "d", true);
+		disc(grid, cx, base - 6, 5.2, 5.5, "e");
+		disc(grid, cx - 5, base - 25, 1.2, 1.6, "p");
+		disc(grid, cx + 5, base - 25, 1.2, 1.6, "p");
+		disc(grid, cx, base - 23, 3.4, 1.5, "H");
+		disc(grid, cx - 4, base - 18, 3, cheek, "e");
+		disc(grid, cx + 4, base - 18, 3, cheek, "e");
+		disc(grid, cx, base - 17, 2.4, 1.7, "e");
+		hamsterFace(grid, cx, base - 20, opts.blink);
+		for (const dx of opts.hold ? [-3, 3] : [-4, 4]) {
+			dot(grid, cx + dx, base - 12, "p");
+			dot(grid, cx + dx, base - 11, "p");
+		}
+	}
+
+	function hamsterBubble(grid, x, y) {
+		layer(grid, (part) => {
+			disc(part, x, y, 4.2, 4.8, "e");
+			dot(part, x - 3, y + 5, "e");
+			dot(part, x - 4, y + 6, "e");
+		}, "d");
+		for (let i = 0; i < 3; i++) dot(grid, x, y - 2 + i, "d");
+		dot(grid, x, y + 2, "d");
+	}
+
+	function hamsterEating(grid, base, frame) {
+		hamsterUpright(grid, base, { hold: true, chew: frame % 2 === 1 });
+		layer(grid, (part) => {
+			disc(part, 20, base - 13, 2.2, 1.8, "s");
+			dot(part, 20, base - 14, "x");
+		}, "d");
+		if (frame % 6 >= 3) {
+			dot(grid, 16, base - 8, "s");
+			dot(grid, 25, base - 6, "e");
+		}
+	}
+
+	function hamsterSleeping(grid, base, frame) {
+		const breath = frame % 4 < 2 ? 0 : 1;
+		layer(grid, (part) => {
+			disc(part, 21, base - 6 - breath, 13, 6 + breath, "h");
+			disc(part, 11, base - 8 - breath, 6, 5.4, "h");
+			disc(part, 8, base - 13 - breath, 2.4, 2.8, "b");
+			disc(part, 34, base - 3, 1.4, 1.5, "p");
+			disc(part, 14, base - 1, 2.4, 1.4, "b");
+			disc(part, 27, base - 1, 2.4, 1.4, "b");
+		}, "d", true);
+		disc(grid, 22, base - 11 - breath, 9, 2.2, "b");
+		disc(grid, 24, base - 3, 8, 2.4, "e");
+		disc(grid, 8, base - 13 - breath, 1.1, 1.4, "p");
+		disc(grid, 9, base - 6 - breath, 2.6, 2, "e");
+		for (const dx of [-1, 0, 1]) dot(grid, 9 + dx, base - 9 - breath, "b");
+		dot(grid, 5, base - 7 - breath, "P");
+		// Three z's, each drifting up and out in turn.
+		const spots = [[29, base - 17], [32, base - 23], [35, base - 29]];
+		for (let i = 0; i < spots.length; i++) {
+			if ((frame + i * 2) % 8 > 4) continue;
+			const [x, y] = spots[i];
+			for (let k = 0; k < 3; k++) {
+				dot(grid, x + k, y, "l");
+				dot(grid, x + k, y + 3, "l");
+			}
+			dot(grid, x + 2, y + 1, "l");
+			dot(grid, x + 1, y + 2, "l");
+		}
+	}
+
+	function hamsterRunning(grid, frame) {
+		const cx = 20;
+		const cy = 19;
+		const r = 18;
+		const feet = cy + r - 3;
+		const lift = frame % 4 < 2 ? 0 : -1;
+		layer(grid, (part) => {
+			for (let y = cy - r; y <= cy + r; y++) {
+				for (let x = cx - r; x <= cx + r; x++) {
+					const d = Math.hypot(x - cx, y - cy);
+					if (d <= r && d > r - 2.3) dot(part, x, y, d > r - 1.1 ? "t" : "u");
+				}
+			}
+			const turn = (frame / hamsterFrames.running) * Math.PI * 2;
+			for (let k = 0; k < 3; k++) {
+				const a = turn + (k * Math.PI * 2) / 3;
+				stroke(part, cx, cy, cx + Math.cos(a) * (r - 2), cy + Math.sin(a) * (r - 2), "r");
+			}
+			disc(part, cx, cy, 1.8, 1.8, "n");
+			stroke(part, cx, cy + 2, cx, 38, "r");
+			for (let x = 11; x <= 29; x++) {
+				dot(part, x, 38, "u");
+				dot(part, x, 39, "t");
+			}
+		});
+		// The far pair of legs runs behind the body, the near pair in front of it.
+		layer(grid, (part) => {
+			for (const k of [1, 3]) {
+				const up = (frame + k) % 4 < 2 ? -1 : 0;
+				disc(part, cx - 8 + k * 4, feet - 1 + up, 1.3, 1.6, "n");
+			}
+		}, "d");
+		layer(grid, (part) => {
+			for (const k of [0, 2]) {
+				const up = (frame + k) % 4 < 2 ? -1 : 0;
+				disc(part, cx - 8 + k * 4, feet - 1 + up, 1.4, 1.7, "b");
+			}
+			disc(part, cx - 2, feet - 6 + lift, 7.5, 5, "h");
+			disc(part, cx + 6, feet - 8 + lift, 5, 4.6, "h");
+			disc(part, cx + 4, feet - 13 + lift, 2.1, 2.4, "b");
+			disc(part, cx - 10, feet - 6 + lift, 1.2, 1.2, "p");
+		}, "d", true);
+		disc(grid, cx - 2, feet - 9 + lift, 5, 2.2, "b");
+		disc(grid, cx, feet - 3 + lift, 4.4, 2, "e");
+		disc(grid, cx + 4, feet - 13 + lift, 1, 1.3, "p");
+		disc(grid, cx + 9, feet - 7 + lift, 2.4, 1.9, "e");
+		dot(grid, cx + 7, feet - 11 + lift, "W");
+		dot(grid, cx + 8, feet - 11 + lift, "d");
+		dot(grid, cx + 7, feet - 10 + lift, "d");
+		dot(grid, cx + 8, feet - 10 + lift, "d");
+		dot(grid, cx + 11, feet - 8 + lift, "P");
+	}
+
+	function hamsterSprite(pose, frame) {
+		const grid = spriteGrid();
+		if (pose === "running") hamsterRunning(grid, frame);
+		else if (pose === "sleeping") hamsterSleeping(grid, 39, frame);
+		else if (pose === "eating") hamsterEating(grid, 39, frame);
+		else {
+			hamsterUpright(grid, 39, { blink: frame === 4 });
+			hamsterBubble(grid, 30, 9 - (frame % 3));
+			if (frame === 1 || frame === 4) lift(grid, 1);
+		}
+		return grid;
+	}
+	const hamsterPalette = {
+		"a": "#243851",
+		"c": "#314960",
+		"i": "#49666A",
+		"j": "#5B7875",
+		"l": "#EFCE86",
+		"m": "#D8AA69",
+		"f": "#6A8293",
+		"k": "#2D5546",
+		"q": "#3A6850",
+		"r": "#65473C",
+		"g": "#75A849",
+		"v": "#486C3A",
+		"t": "#775140",
+		"u": "#634338",
+		"o": "#A47156",
+		"n": "#4D3A37",
+		"x": "#F0B46A",
+		"b": "#BA6E43",
+		"h": "#D99053",
+		"e": "#FFE1A4",
+		"d": "#482E29",
+		"p": "#E49782",
+		"s": "#9C682D",
+		"w": "#916D4F",
+		"W": "#FFFFFF",
+		"P": "#B9584B",
+		"F": "#E6F58A",
+		"R": "#8FA9BE"
+	};
+	// A second shade breaks up broad surfaces without adding noise to the sky or the face.
+	Object.assign(hamsterPalette, { G: "#82AD52", V: "#527741", T: "#82604A", U: "#6E4C3E", I: "#506A69", H: "#E29D60" });
+	const hamsterGround = 8 + 18 * 2;
+	const hamsterLandscape = [
+		...Array(8).fill(hamsterTerrain[0]),
+		...hamsterTerrain.flatMap((row) => [row, row]),
+		...Array(8).fill(hamsterTerrain[22]),
+	].map((row, y) => [...row].map((color, x) => [color, color].map((pixel, half) => {
+		const accent = "gvtui".includes(pixel) && hamsterPalette[pixel.toUpperCase()];
+		return accent && (x * 37 + y * 23 + half * 11 + x * y) % 31 < 3 ? pixel.toUpperCase() : pixel;
+	}).join("")).join(""));
+
+	let hamsterBite = null;
+	let hamsterAnimation = null;
+	const hamsterInterval = { running: 0.08, waiting: 0.22, sleeping: 0.45, eating: 0.12 };
+
+	// Daylight only recolours the habitat: the pet, the wheel and the soil read the same at noon.
+	const hamsterDay = Object.assign({}, hamsterPalette, {
+		a: "#5FA8DC",
+		c: "#86C4EA",
+		f: "#FFFFFF",
+		l: "#FFE066",
+		m: "#FFF4B8",
+		i: "#6E9E92",
+		j: "#86B3A2",
+		k: "#3B7A4B",
+		q: "#4E9260",
+		g: "#8CCB52",
+		v: "#5F9A3E",
+		G: "#9AD660",
+		V: "#6BAA48",
+		I: "#7FB0A2",
+	});
+	// The stars are the stray pixels of the top sky rows; by day they go back to sky, while the
+	// sun and the cloud band underneath keep their colours.
+	const hamsterLandscapeDay = hamsterLandscape.map((row, y) => {
+		const terrain = y < 8 ? 0 : y < 8 + hamsterTerrain.length * 2 ? Math.floor((y - 8) / 2) : 22;
+		if (terrain === 7) return row.replace(/j/g, "f");
+		if (terrain < 1 || terrain > 5) return row;
+		return [...row].map((pixel, x) => {
+			if (pixel === "f" || pixel === "c") return "a";
+			return pixel === "l" || pixel === "m" ? (x < 72 ? "a" : pixel) : pixel;
+		}).join("");
+	});
+
+	const SCENE_COLS = hamsterLandscape[0].length;
+	const SCENE_ROWS = hamsterLandscape.length;
+	// Four surface pixels per fine pixel is two device pixels per point: an integer ratio on
+	// Retina, a clean halving elsewhere, never the blur of a fractional stretch.
+	const SURFACE_PX = 4;
+
+	function hamsterInkOf(palette) {
+		const little = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+		const ink = {};
+		for (const key of Object.keys(palette)) {
+			const n = parseInt(palette[key].slice(1), 16);
+			const r = (n >> 16) & 255;
+			const g = (n >> 8) & 255;
+			const b = n & 255;
+			ink[key] = (little ? ((255 << 24) | (b << 16) | (g << 8) | r) : ((r << 24) | (g << 16) | (b << 8) | 255)) >>> 0;
+		}
+		return ink;
+	}
+
+	const hamsterInks = { night: hamsterInkOf(hamsterPalette), day: hamsterInkOf(hamsterDay) };
+	let hamsterMode = null;
+	let hamsterInk = hamsterInks.night;
+	let hamsterHex = hamsterPalette;
+	let hamsterScene = hamsterLandscape;
+
+	const hamsterScenes = new Map();
+	const HAMSTER_SCENES = 4;
+
+	// The habitat follows the wall clock: daylight from six to six, and every open scene is
+	// repainted when the hour crosses over.
+	function hamsterSync() {
+		let hour = 22;
+		try {
+			hour = new Date(now()).getHours();
+		} catch (_) {}
+		const mode = hour >= 6 && hour < 18 ? "day" : "night";
+		if (mode === hamsterMode) return false;
+		hamsterMode = mode;
+		hamsterInk = hamsterInks[mode];
+		hamsterHex = mode === "day" ? hamsterDay : hamsterPalette;
+		hamsterScene = mode === "day" ? hamsterLandscapeDay : hamsterLandscape;
+		for (const scene of hamsterScenes.values()) {
+			scene.background = hamsterBackground(scene.cols, scene.left);
+			scene.key = null;
+		}
+		// The panel memo was built with the old colours: ask for a rebuild so the box fallback,
+		// which paints from the palette rather than from a surface, follows the hour too.
+		refreshPanel();
+		return true;
+	}
+
+	// PanelState answers "closed" | "listed" | "selected" | "visible": only the first two keep the
+	// loop from running. A host that cannot answer is trusted, because a panel that draws the
+	// habitat is a panel that shows it.
+	function hamsterVisible(sessionId) {
+		try {
+			const state = layout.PanelState("hub", sessionId);
+			return state === "visible" || state === "selected";
+		} catch (_) {
+			return true;
+		}
+	}
+
+	function hamsterPose(sessionId, status) {
+		const waiting = status === "waiting-permission" || status === "waiting-question";
+		return hamsterBite?.sessionId === sessionId ? "eating" : waiting ? "waiting" : status === "busy" ? "running" : "sleeping";
+	}
+
+	const hamsterSprites = new Map();
+
+	// One sprite per pose and frame, built once and kept: a tick costs a map lookup.
+	function hamsterArt(pose, frame) {
+		const key = pose + ":" + frame;
+		let art = hamsterSprites.get(key);
+		if (!art) {
+			art = {
+				rows: hamsterSprite(pose, frame).map((row) => row.join("")),
+				left: 46 - SPRITE / 2,
+			};
+			hamsterSprites.set(key, art);
+		}
+		return art;
+	}
+
+	// The habitat is painted once per width: the landscape at surface resolution, padded with
+	// each row's own edge colour exactly as the box renderer padded it.
+	function hamsterBackground(cols, left) {
+		const width = cols * SURFACE_PX;
+		const out = new Uint32Array(width * SCENE_ROWS * SURFACE_PX);
+		const line = new Uint32Array(width);
+		for (let y = 0; y < SCENE_ROWS; y++) {
+			const row = hamsterScene[y];
+			for (let x = 0; x < cols; x++) {
+				const color = hamsterInk[row[Math.min(SCENE_COLS - 1, Math.max(0, x - left))]];
+				for (let k = 0; k < SURFACE_PX; k++) line[x * SURFACE_PX + k] = color;
+			}
+			for (let k = 0; k < SURFACE_PX; k++) out.set(line, (y * SURFACE_PX + k) * width);
+		}
+		return out;
+	}
+
+	function hamsterPaint(target, width, rows, left, top) {
+		for (let y = 0; y < rows.length; y++) {
+			const line = rows[y];
+			for (let x = 0; x < line.length; x++) {
+				const color = hamsterInk[line[x]];
+				if (line[x] === "." || color === undefined) continue;
+				const at = (top + y) * SURFACE_PX * width + (left + x) * SURFACE_PX;
+				for (let dy = 0; dy < SURFACE_PX; dy++) {
+					const row = at + dy * width;
+					for (let dx = 0; dx < SURFACE_PX; dx++) target[row + dx] = color;
+				}
+			}
+		}
+	}
+
+	// One surface per session, so two panels never fight over the same texture. The oldest
+	// scene goes when a fifth session asks for one.
+	function hamsterSceneFor(sessionId, avail) {
+		hamsterSync();
+		if (!images || typeof images.CreateSurface !== "function" || typeof images.UpdateRgba !== "function") return null;
+		const cols = Math.max(SCENE_COLS, Math.floor(avail / 2));
+		const width = cols * SURFACE_PX;
+		const height = SCENE_ROWS * SURFACE_PX;
+		let scene = hamsterScenes.get(sessionId);
+		if (scene && (scene.width !== width || scene.height !== height)) {
+			try { images.Release(scene.id); } catch (_) {}
+			hamsterScenes.delete(sessionId);
+			scene = null;
+		}
+		if (!scene) {
+			const id = images.CreateSurface(width, height);
+			if (!id) return null;
+			const left = Math.floor((cols - SCENE_COLS) / 2);
+			const pixels = new Uint32Array(width * height);
+			scene = {
+				id: id,
+				width: width,
+				height: height,
+				cols: cols,
+				left: left,
+				background: hamsterBackground(cols, left),
+				pixels: pixels,
+				bytes: new Uint8Array(pixels.buffer),
+				key: null,
+			};
+		} else {
+			hamsterScenes.delete(sessionId);
+		}
+		hamsterScenes.set(sessionId, scene);
+		while (hamsterScenes.size > HAMSTER_SCENES) {
+			const oldest = hamsterScenes.keys().next().value;
+			try { images.Release(hamsterScenes.get(oldest).id); } catch (_) {}
+			hamsterScenes.delete(oldest);
+		}
+		return scene;
+	}
+
+	// Stars in the empty band above the pet, each catching the light in turn. The phase rides on
+	// the frame, so one pose and frame always paints the same picture.
+	const hamsterStars = [[5, 1], [14, 3], [22, 0], [40, 2], [68, 1], [76, 3], [84, 0], [91, 2]];
+
+	function hamsterTwinkle(target, width, left, frame) {
+		if (hamsterMode === "day") return;
+		for (let i = 0; i < hamsterStars.length; i++) {
+			const color = hamsterInk[(frame + i * 3) % 7 < 2 ? "e" : "f"];
+			const at = hamsterStars[i][1] * SURFACE_PX * width + (left + hamsterStars[i][0]) * SURFACE_PX;
+			for (let dy = 0; dy < SURFACE_PX; dy++) {
+				const row = at + dy * width;
+				for (let dx = 0; dx < SURFACE_PX; dx++) target[row + dx] = color;
+			}
+		}
+	}
+
+	// ---- ambient life --------------------------------------------------------
+	// Everything here rides on the pose frame, so one pose and frame always paints the same
+	// picture and the surface cache keeps working.
+
+	const hamsterGrowth = new Map();
+	// Spots stay inside the landscape and clear of the pet, which never leaves its 40 px box.
+	const SUNFLOWER_SPOTS = [20, 69, 77, 85, 92];
+	const sunflowerRows = [
+		["..g..", ".gvg.", "..v.."],
+		["..g..", ".gv..", "..g.v", "..gv.", "..g..", "..g..", "..v.."],
+		["..lll..", ".lllll.", "lllslll", "llsssll", "lllslll", ".lllll.", "..lll..", "...g...", "...g...", ".v.g...", "..vg...", "...g.v.", "...gv..", "...g...", "...v..."],
+	];
+	const SUNFLOWER_STAGES = sunflowerRows.length;
+
+	// Every finished turn grows the habitat by one stage: a sprout, a stem, then a flower, and
+	// a new spot once the last one has bloomed.
+	function hamsterGrow(sessionId) {
+		const turns = hamsterGrowth.get(sessionId) || 0;
+		if (turns >= SUNFLOWER_SPOTS.length * SUNFLOWER_STAGES) return;
+		hamsterGrowth.set(sessionId, turns + 1);
+		const scene = hamsterScenes.get(sessionId);
+		if (scene) scene.key = null;
+		refreshPanel();
+	}
+
+	const hamsterFireflies = [[8, 30], [22, 37], [58, 28], [72, 34], [84, 31], [93, 38]];
+	const fireflyDrift = [[0, 0], [1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1], [0, 0]];
+
+	function hamsterDecor(sessionId, status, frame) {
+		const sprites = [];
+		const marks = [];
+		const turns = hamsterGrowth.get(sessionId) || 0;
+		for (let i = 0; i < SUNFLOWER_SPOTS.length; i++) {
+			const stage = turns - i * SUNFLOWER_STAGES - 1;
+			if (stage < 0) break;
+			const rows = sunflowerRows[Math.min(stage, SUNFLOWER_STAGES - 1)];
+			sprites.push({ rows: rows, left: SUNFLOWER_SPOTS[i] - (rows[0].length >> 1), top: hamsterGround - rows.length });
+		}
+		if (hamsterMode === "night") {
+			for (let i = 0; i < hamsterFireflies.length; i++) {
+				if ((frame + i * 3) % 8 > 4) continue;
+				const drift = fireflyDrift[(frame + i * 2) % 8];
+				marks.push([hamsterFireflies[i][0] + drift[0], hamsterFireflies[i][1] + drift[1], "F"]);
+			}
+		}
+		// A failed turn rains on the habitat until the next one starts.
+		if (status === "error") {
+			for (let i = 0; i < 30; i++) {
+				const x = (i * 37 + frame * 2) % SCENE_COLS;
+				const y = (i * 19 + frame * 5) % (hamsterGround - 2);
+				marks.push([x, y, "R"], [x - 1, y + 1, "R"], [x - 2, y + 2, "R"]);
+			}
+		}
+		return { sprites: sprites, marks: marks };
+	}
+
+	function hamsterPlant(target, width, left, sprites) {
+		for (const sprite of sprites) hamsterPaint(target, width, sprite.rows, left + sprite.left, sprite.top);
+	}
+
+	function hamsterMarks(target, width, left, marks) {
+		for (const mark of marks) {
+			const px = left + mark[0];
+			// Clip to the landscape, not the padded surface, so a mark that ends at the edge
+			// never paints into the padding.
+			if (mark[0] < 0 || mark[0] >= SCENE_COLS || mark[1] < 0 || mark[1] >= SCENE_ROWS) continue;
+			const ink = hamsterInk[mark[2]];
+			const at = mark[1] * SURFACE_PX * width + px * SURFACE_PX;
+			for (let dy = 0; dy < SURFACE_PX; dy++) {
+				const row = at + dy * width;
+				for (let dx = 0; dx < SURFACE_PX; dx++) target[row + dx] = ink;
+			}
+		}
+	}
+
+	// The box fallback paints from rows, so the same decor goes through the same landscape.
+	function hamsterSceneWith(decor) {
+		const rows = hamsterScene.slice();
+		for (const sprite of decor.sprites) {
+			for (let y = 0; y < sprite.rows.length; y++) {
+				const ty = sprite.top + y;
+				if (ty < 0 || ty >= rows.length) continue;
+				const line = sprite.rows[y];
+				let row = rows[ty];
+				for (let x = 0; x < line.length; x++) {
+					const tx = sprite.left + x;
+					if (line[x] === "." || tx < 0 || tx >= row.length) continue;
+					row = row.slice(0, tx) + line[x] + row.slice(tx + 1);
+				}
+				rows[ty] = row;
+			}
+		}
+		for (const mark of decor.marks) {
+			if (mark[1] < 0 || mark[1] >= rows.length || mark[0] < 0 || mark[0] >= rows[mark[1]].length) continue;
+			rows[mark[1]] = rows[mark[1]].slice(0, mark[0]) + mark[2] + rows[mark[1]].slice(mark[0] + 1);
+		}
+		return rows;
+	}
+
+	function hamsterSceneKey(sessionId, pose, frame, status) {
+		return pose + ":" + frame + ":" + (status === "error" ? 1 : 0) + ":" + (hamsterGrowth.get(sessionId) || 0);
+	}
+
+	// Uploads only when the pose, the frame or the weather changed, so a loop that wakes for
+	// nothing costs one string compare.
+	function hamsterPresent(sessionId, pose, frame, status) {
+		hamsterSync();
+		const scene = hamsterScenes.get(sessionId);
+		if (!scene) return false;
+		const key = hamsterSceneKey(sessionId, pose, frame, status);
+		if (scene.key === key) return true;
+		const art = hamsterArt(pose, frame);
+		const decor = hamsterDecor(sessionId, status, frame);
+		scene.pixels.set(scene.background);
+		hamsterTwinkle(scene.pixels, scene.width, scene.left, frame);
+		// The flowers stand behind the pet; the weather and the fireflies pass in front of it.
+		hamsterPlant(scene.pixels, scene.width, scene.left, decor.sprites);
+		hamsterPaint(scene.pixels, scene.width, art.rows, scene.left + art.left, hamsterGround - art.rows.length);
+		hamsterMarks(scene.pixels, scene.width, scene.left, decor.marks);
+		if (!images.UpdateRgba(scene.id, scene.bytes, scene.width, scene.height)) {
+			try { images.Release(scene.id); } catch (_) {}
+			hamsterScenes.delete(sessionId);
+			return false;
+		}
+		scene.key = key;
+		return true;
+	}
+
+	let hamsterDraws = 0;
+
+	function hamsterAnimate(sessionId, pose, motion, status) {
+		if (!motion || !hamsterVisible(sessionId)) {
+			hamsterAnimation = null;
+			return 0;
+		}
+		if (hamsterAnimation && hamsterAnimation.sessionId === sessionId && hamsterAnimation.pose === pose) {
+			// The pose can stay put while the weather turns, so the loop takes the newer status.
+			hamsterAnimation.status = status;
+			return hamsterAnimation.frame;
+		}
+		const animation = { sessionId: sessionId, pose: pose, status: status, frame: 0, draws: hamsterDraws, quiet: 0 };
+		hamsterAnimation = animation;
+		task.spawn(async () => {
+			while (hamsterAnimation === animation && !stopped) {
+				await task.wait(hamsterInterval[pose]);
+				if (hamsterAnimation !== animation || stopped) return;
+				if (!conf().showHamster || !conf().showTurns || motionLevel() !== "full" || !hamsterVisible(sessionId)) {
+					hamsterAnimation = null;
+					return;
+				}
+				animation.frame = (animation.frame + 1) % hamsterFrames[pose];
+				const uploaded = hamsterPresent(sessionId, pose, animation.frame, animation.status);
+				// An upload makes the host redraw the panel. Three ticks without a redraw mean
+				// this host does not, so ask for one rather than freeze.
+				animation.quiet = hamsterDraws === animation.draws ? animation.quiet + 1 : 0;
+				animation.draws = hamsterDraws;
+				if (!uploaded || animation.quiet >= 3) {
+					animation.quiet = 0;
+					refreshPanel();
+				}
+			}
+		});
+		return 0;
+	}
+
+	function feedHamster(sessionId) {
+		if (hamsterBite?.sessionId === sessionId || stopped) return;
+		const bite = { sessionId };
+		hamsterBite = bite;
+		refreshPanel();
+		task.spawn(async () => {
+			await task.wait(1.3);
+			if (stopped || hamsterBite !== bite) return;
+			hamsterBite = null;
+			if (hamsterVisible(sessionId)) refreshPanel();
+		});
+	}
+
+	// The box renderer stays for a host that refuses a surface: same art, same cadence, one
+	// panel refresh a frame.
+	function hamsterBoxes(sessionId, pose, frame, avail, status) {
+		hamsterSync();
+		const art = hamsterArt(pose, frame);
+		const artTop = hamsterGround - art.rows.length;
+		const pixelHeight = 2;
+		const pixelWidth = Math.min(pixelHeight, avail / SCENE_COLS);
+		const sceneRows = hamsterSceneWith(hamsterDecor(sessionId, status, frame));
+		const pixels = sceneRows.map((row0, y) => {
+			const terrain = hamsterScene[y];
+			const i = y - artTop;
+			const sprite = i >= 0 && i < art.rows.length ? art.rows[i] : null;
+			let row = row0;
+			if (sprite) {
+				const layer = sprite.replace(/\./g, (_, offset) => terrain[art.left + offset] || terrain[terrain.length - 1]);
+				row = terrain.slice(0, art.left) + layer + terrain.slice(art.left + sprite.length);
+			}
+			return ui.row({ w: "full", h: pixelHeight, shrink: false, gap: 0 }, [
+				ui.box({ h: pixelHeight, grow: 1, fill: hamsterHex[terrain[0]] }),
+				...row.match(/(.)\1*/g).map((run) =>
+					ui.box({ w: run.length * pixelWidth, h: pixelHeight, shrink: false, fill: hamsterHex[run[0]] }),
+				),
+				ui.box({ h: pixelHeight, grow: 1, fill: hamsterHex[terrain[terrain.length - 1]] }),
+			]);
+		});
+		return ui.col({ key: "hub-hamster", w: "full", shrink: false }, [
+			ui.row({
+				key: "hub-hamster-ranch", w: "full", h: SCENE_ROWS * pixelHeight, gap: 0,
+				radius: 5, clip: true, help: t("hamster.feed"), onPress: () => feedHamster(sessionId),
+			}, [ui.col({ key: "hub-hamster-" + pose, w: "full", gap: 0, enter: anim("fade") }, pixels)]),
+		]);
+	}
+
+	function renderHamster(sessionId, status, avail) {
+		hamsterDraws++;
+		const pose = hamsterPose(sessionId, status);
+		const frame = hamsterAnimate(sessionId, pose, motionLevel() === "full", status);
+		const scene = hamsterSceneFor(sessionId, avail);
+		if (scene && hamsterPresent(sessionId, pose, frame, status)) {
+			return ui.row({ key: "hub-hamster", w: "full", justify: "center", shrink: false }, [
+				ui.surface({
+					key: "hub-hamster-surface",
+					w: Math.min(scene.cols * 2, avail),
+					h: SCENE_ROWS * 2,
+					image: scene.id,
+					fit: "fill",
+					radius: 5,
+					help: t("hamster.feed"),
+					onPointerDown: () => feedHamster(sessionId),
+				}),
+			]);
+		}
+		return hamsterBoxes(sessionId, pose, frame, avail, status);
+	}
+
+	function panelVersion(props) {
+		const p = props || {};
+		return [
+			panelRev,
+			p.sessionId || "",
+			p.instance || "",
+			p.placement || "",
+			p.active ? 1 : 0,
+			p.compact ? 1 : 0,
+			Math.round(p.width || 0),
+			Math.round(p.height || 0),
+		].join("|");
+	}
+
+	function renderPanel(view, props) {
 		const p = conf();
 		const s = pick(props ? props.sessionId : undefined);
 		if (!s) return renderEmpty();
@@ -2389,8 +3158,28 @@ echo "updated $dir"`;
 		const pad = width < 280 ? 10 : 14;
 		const avail = Math.max(120, width - pad * 2);
 		const status = statusOf(s);
-		const model = modelOf(s);
 		const updated = s.updated || now();
+		// The habitat repaints itself on the GPU, and the host redraws the panel while it does.
+		// Only an explicit refresh rebuilds the body, so an animating hamster costs one node.
+		const main = view.Memo("hub-panel-" + s.id, panelVersion(props), () => panelMain(s, p, status, avail, pad));
+		return ui.col({
+			w: "full",
+			h: "full",
+			fill: solidColor("bg-base", "#0d1117"),
+			enter: anim("fade slide-up"),
+			exit: anim("fade"),
+			layout: layoutOn(),
+		}, [
+			main,
+			p.showTurns && p.showHamster ? ui.col({ w: "full", px: pad, shrink: false }, [renderHamster(s.id, status.key, avail)]) : null,
+			ui.row({ w: "full", px: pad, pt: 6, pb: pad, shrink: false }, [
+				txt(updatedText(now() - updated), { size: TYPE.meta, color: "text-muted", noWrap: true }),
+			]),
+		]);
+	}
+
+	function panelMain(s, p, status, avail, pad) {
+		const model = modelOf(s);
 		const total = usageOf(s);
 		const pct = model.limit > 0 ? Math.min(100, (total / model.limit) * 100) : null;
 		const color = pct === null ? "text-faint" : percentColor(pct);
@@ -2415,7 +3204,7 @@ echo "updated $dir"`;
 			])
 			: null;
 
-		const header = ui.col({ w: "full", px: pad, pt: pad, pb: 10, gap: 7, shrink: false }, [
+		const header = ui.col({ w: "full", px: pad, pt: pad, pb: 0, gap: 6, shrink: false }, [
 			ui.row({ w: "full", gap: 6, align: "center" }, [
 				dot(status.color, s.busy ? { loop: anim("blink:2:0.35") } : null),
 				txt(t("status." + status.key), { size: TYPE.body, weight: "medium", color: status.color, noWrap: true }),
@@ -2474,7 +3263,7 @@ echo "updated $dir"`;
 						txt(t("status." + st.key), { size: TYPE.meta, color: st.color, noWrap: true }),
 					]);
 				});
-				body.push(ui.col({ key: "hub-agents", w: "full", gap: 4, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
+				body.push(ui.col({ key: "hub-agents", w: "full", gap: 6, enter: anim("fade slide-up"), exit: anim("fade"), layout: layoutOn() }, [
 					section(t("agents"), txt(String(kids.length), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 					...rows,
 					kids.length > 3 ? txt(moreText(kids.length - 3), { size: TYPE.meta, color: "text-muted" }) : null,
@@ -2560,26 +3349,16 @@ echo "updated $dir"`;
 						enter: round.id === fresh ? anim("fade slide-down") : undefined,
 					}, lines);
 				});
-				body.push(ui.col({ key: "hub-recent", w: "full", grow: 1, shrink: true, minH: 160, gap: 2 }, [
+				body.push(ui.col({ key: "hub-recent", w: "full", grow: 1, shrink: true, minH: 160, gap: 6 }, [
 					section(t("recent"), txt(rounds.length + " " + t("recent.unit"), { size: TYPE.meta, mono: true, tabular: true, color: "text-muted", noWrap: true })),
 					scrollBody("hub-recent-scroll", roundRows, { grow: 1 }),
 				]));
 			}
 		}
 
-		return ui.col({
-			w: "full",
-			h: "full",
-			fill: solidColor("bg-base", "#0d1117"),
-			enter: anim("fade slide-up"),
-			exit: anim("fade"),
-			layout: layoutOn(),
-		}, [
+		return ui.col({ key: "hub-panel-main", w: "full", grow: 1, shrink: true, minH: 0 }, [
 			header,
-			ui.col({ key: "hub-panel-body", w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 12, pb: 0, gap: 12, clip: true }, body),
-			ui.row({ w: "full", px: pad, pt: 6, pb: pad, shrink: false }, [
-				txt(updatedText(now() - updated), { size: TYPE.meta, color: "text-muted", noWrap: true }),
-			]),
+			ui.col({ key: "hub-panel-body", w: "full", grow: 1, shrink: true, minH: 0, px: pad, pt: 16, pb: 12, gap: 16, clip: true }, body),
 		]);
 	}
 
@@ -2705,6 +3484,7 @@ echo "updated $dir"`;
 			ui.settingsList({ title: t("sec.content") }, [
 				switchRow("showAgents", t("row.agents"), t("row.agentsDesc")),
 				switchRow("showTurns", t("row.recent"), t("row.recentDesc")),
+				switchRow("showHamster", t("row.hamster"), t("row.hamsterDesc")),
 				switchRow("showChanges", t("row.changes"), t("row.changesDesc")),
 				switchRow("showTodos", t("row.todos"), t("row.todosDesc")),
 				switchRow("showReceipts", t("row.receipts"), t("row.receiptsDesc")),
@@ -2755,8 +3535,15 @@ echo "updated $dir"`;
 		order: 50,
 		first: true,
 		fallback: true,
-		render: (view, props) => renderPanel(props),
+		render: (view, props) => renderPanel(view, props),
 	});
+
+	// Every data change lands here, so the counter is the panel's whole freshness contract:
+	// a redraw the host starts on its own rebuilds nothing.
+	function refreshPanel() {
+		panelRev++;
+		try { panel.Refresh(); } catch (_) {}
+	}
 
 	settingsPage = ctx.AddSettingsPage({
 		id: "hub",
@@ -2771,6 +3558,7 @@ echo "updated $dir"`;
 			{ id: "hub.showPanel", title: "Auto-open panel", keywords: "hub panel open" },
 			{ id: "hub.showAgents", title: "Agents", keywords: "hub agents" },
 			{ id: "hub.showTurns", title: "Turns directory", keywords: "hub turns recent jump" },
+			{ id: "hub.showHamster", title: "Directory hamster", keywords: "hub hamster pet 仓鼠" },
 			{ id: "hub.showChanges", title: "Changes strip", keywords: "hub changes diff files 变更" },
 			{ id: "hub.showTodos", title: "Todo list", keywords: "hub todos 待办" },
 			{ id: "hub.showReceipts", title: "Turn receipts", keywords: "hub receipts tools tokens 回执" },
@@ -2836,9 +3624,7 @@ echo "updated $dir"`;
 		try {
 			if (bar) bar.Refresh();
 		} catch (_) {}
-		try {
-			panel.Refresh();
-		} catch (_) {}
+		refreshPanel();
 		try {
 			if (footerContribution) footerContribution.Refresh();
 		} catch (_) {}
@@ -2914,8 +3700,9 @@ echo "updated $dir"`;
 			try {
 				const routed = sessions.Routed();
 				syncPower(routed);
+				hamsterSync();
 				if (routed) watchSession(routed);
-				if (!stopped && routed?.busy) panel.Refresh();
+				if (!stopped && routed?.busy) refreshPanel();
 			} catch (_) {}
 			if (stopped) break;
 			if (++ticks % 6 === 0) refresh();
@@ -2967,8 +3754,8 @@ echo "updated $dir"`;
 		if (!stopped) await checkUpdate(false);
 	});
 
-	theme?.Changed?.Connect(() => panel.Refresh());
-	app?.ReducedMotionChanged.Connect(() => panel.Refresh());
+	theme?.Changed?.Connect(() => refreshPanel());
+	app?.ReducedMotionChanged.Connect(() => refreshPanel());
 
 	ctx.Disposing.Connect(() => {
 		stopped = true;
@@ -2976,5 +3763,9 @@ echo "updated $dir"`;
 		powerLock = null;
 		try { if (diffDoc) diffDoc.Close(); } catch (_) {}
 		diffDoc = null;
+		for (const scene of hamsterScenes.values()) {
+			try { images.Release(scene.id); } catch (_) {}
+		}
+		hamsterScenes.clear();
 	});
 });
