@@ -237,6 +237,14 @@ const services = {
 				if (failUser) return { ok: false, status: 500, error: "offline" };
 				return { ok: true, json: { data: userRows, cursor: null } };
 			}
+			if (url.startsWith("/api/session/ses_1/message?")) {
+				const query = new URLSearchParams(url.split("?")[1]);
+				if (!query.has("cursor")) {
+					return { ok: true, json: { data: workflowRows.slice(0, 2), cursor: { previous: null, next: "older+page=" } } };
+				}
+				if (query.has("order") || query.get("cursor") !== "older+page=") return { ok: false, status: 400 };
+				return { ok: true, json: { data: workflowRows.slice(2), cursor: { previous: "newer", next: null } } };
+			}
 			const match = url.match(/\/api\/session\/([^/]+)\/message/);
 			const rows = match && workflowBySession[decodeURIComponent(match[1])] ? workflowBySession[decodeURIComponent(match[1])] : workflowRows;
 			return {
@@ -410,7 +418,8 @@ async function settle(rounds, stepMs) {
 		if (key === "hub-trace-hero") workflowHero = node;
 	});
 	const tickOutline = (node) => node && node.children && node.children[0] && node.children[0].props && node.children[0].props.outlineWidth;
-	check("workflow groups tools by assistant message", workflowTicks.length === 3, String(workflowTicks.length));
+	check("workflow renders tool steps across message pages", workflowTicks.length === 3, workflowTicks.length ? String(workflowTicks.length) : texts(panel));
+	if (!workflowTicks.length) { process.exitCode = 1; return; }
 	check("workflow drops the conversation row", workflowPrompt === null);
 	check("workflow starts with nothing selected", workflowTicks.every((node) => tickOutline(node) === 0), JSON.stringify(workflowTicks.map(tickOutline)));
 	check("workflow points the hero at the latest step", !!workflowHero && texts(workflowHero).includes("Step 03"), workflowHero && texts(workflowHero));
