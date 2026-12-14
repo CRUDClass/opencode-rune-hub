@@ -50,7 +50,15 @@ fi
 
 for item in $payload; do cp -R "$src/$item" "$stage/payload/"; done
 
+if [ -L "$target" ]; then echo "refusing: symlink target" >&2; exit 1; fi
 mkdir -p "$target"
+if [ -n "$(ls -A "$target")" ]; then
+  manifest="$target/plugin.toml"
+  if [ -L "$manifest" ] || [ ! -f "$manifest" ] || ! grep -Fxq 'id = "opencode-hub"' "$manifest"; then
+    echo "refusing: nonempty target is not an OpenCode Hub installation" >&2
+    exit 1
+  fi
+fi
 rsync -a --delete --exclude .DS_Store "$stage/payload/" "$target/"
 
 version=$(awk -F'"' '/^version = /{print $2; exit}' "$target/plugin.toml")
