@@ -1348,9 +1348,9 @@ echo "updated $dir"`;
 			try {
 				const out = [];
 				let cursor = null;
-				for (let page = 0; page < 8 && out.length < 300; page++) {
-					let path = "/api/session/" + encodeURIComponent(s.id) + "/message?type=user&limit=50&order=desc";
-					if (cursor) path += "&cursor=" + encodeURIComponent(cursor);
+				for (let page = 0; page < 8 && out.length < 30; page++) {
+					const query = cursor ? "cursor=" + encodeURIComponent(cursor) : "order=desc";
+					const path = "/api/session/" + encodeURIComponent(s.id) + "/message?type=user&limit=30&" + query;
 					const res = await server.RequestAsync("GET", path, undefined, s.serverId ? { server: s.serverId } : undefined);
 					if (!res || !res.ok || !res.json) break;
 					const rows = Array.isArray(res.json.data) ? res.json.data : [];
@@ -1365,7 +1365,7 @@ echo "updated $dir"`;
 							ids: [m.id],
 						});
 					}
-					cursor = res.json.cursor;
+					cursor = res.json.cursor?.next;
 					if (!cursor || !rows.length) break;
 				}
 				try {
@@ -1374,7 +1374,7 @@ echo "updated $dir"`;
 					const arows = (ares && ares.ok && ares.json && ares.json.data) || [];
 					for (const m of arows) harvestAssistantRow(s, m);
 				} catch (_) {}
-				if (out.length) entry.rounds = out;
+				if (out.length) entry.rounds = out.slice(0, 30);
 			} catch (_) {
 			} finally {
 				entry.busy = false;
@@ -2433,7 +2433,7 @@ echo "updated $dir"`;
 		return grid;
 	}
 
-	function dot(grid, x, y, color) {
+	function plot(grid, x, y, color) {
 		const xi = Math.round(x);
 		const yi = Math.round(y);
 		if (yi >= 0 && yi < SPRITE && xi >= 0 && xi < SPRITE) grid[yi][xi] = color;
@@ -2444,14 +2444,14 @@ echo "updated $dir"`;
 			for (let x = Math.floor(cx - rx); x <= Math.ceil(cx + rx); x++) {
 				const dx = (x - cx) / rx;
 				const dy = (y - cy) / ry;
-				if (dx * dx + dy * dy <= 1) dot(grid, x, y, color);
+				if (dx * dx + dy * dy <= 1) plot(grid, x, y, color);
 			}
 		}
 	}
 
 	function stroke(grid, x0, y0, x1, y1, color) {
 		const steps = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
-		for (let i = 0; i <= steps; i++) dot(grid, x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, color);
+		for (let i = 0; i <= steps; i++) plot(grid, x0 + ((x1 - x0) * i) / steps, y0 + ((y1 - y0) * i) / steps, color);
 	}
 
 	// One part per layer, outlined on its own, so a head still reads against the body under it.
@@ -2494,18 +2494,18 @@ echo "updated $dir"`;
 
 	function hamsterFace(grid, cx, cy, blink) {
 		if (blink) {
-			for (const dx of [-4, -3, -2, 2, 3, 4]) dot(grid, cx + dx, cy, "b");
+			for (const dx of [-4, -3, -2, 2, 3, 4]) plot(grid, cx + dx, cy, "b");
 		} else {
 			for (const dx of [-4, 3]) {
-				dot(grid, cx + dx, cy - 1, "W");
-				dot(grid, cx + dx + 1, cy - 1, "d");
-				dot(grid, cx + dx, cy, "d");
-				dot(grid, cx + dx + 1, cy, "d");
+				plot(grid, cx + dx, cy - 1, "W");
+				plot(grid, cx + dx + 1, cy - 1, "d");
+				plot(grid, cx + dx, cy, "d");
+				plot(grid, cx + dx + 1, cy, "d");
 			}
 		}
-		dot(grid, cx - 1, cy + 2, "P");
-		dot(grid, cx, cy + 2, "P");
-		dot(grid, cx, cy + 3, "d");
+		plot(grid, cx - 1, cy + 2, "P");
+		plot(grid, cx, cy + 2, "P");
+		plot(grid, cx, cy + 3, "d");
 	}
 
 	// Sitting upright, facing the viewer: the pose behind waiting and eating. The whole animal
@@ -2530,30 +2530,30 @@ echo "updated $dir"`;
 		disc(grid, cx, base - 17, 2.4, 1.7, "e");
 		hamsterFace(grid, cx, base - 20, opts.blink);
 		for (const dx of opts.hold ? [-3, 3] : [-4, 4]) {
-			dot(grid, cx + dx, base - 12, "p");
-			dot(grid, cx + dx, base - 11, "p");
+			plot(grid, cx + dx, base - 12, "p");
+			plot(grid, cx + dx, base - 11, "p");
 		}
 	}
 
 	function hamsterBubble(grid, x, y) {
 		layer(grid, (part) => {
 			disc(part, x, y, 4.2, 4.8, "e");
-			dot(part, x - 3, y + 5, "e");
-			dot(part, x - 4, y + 6, "e");
+			plot(part, x - 3, y + 5, "e");
+			plot(part, x - 4, y + 6, "e");
 		}, "d");
-		for (let i = 0; i < 3; i++) dot(grid, x, y - 2 + i, "d");
-		dot(grid, x, y + 2, "d");
+		for (let i = 0; i < 3; i++) plot(grid, x, y - 2 + i, "d");
+		plot(grid, x, y + 2, "d");
 	}
 
 	function hamsterEating(grid, base, frame) {
 		hamsterUpright(grid, base, { hold: true, chew: frame % 2 === 1 });
 		layer(grid, (part) => {
 			disc(part, 20, base - 13, 2.2, 1.8, "s");
-			dot(part, 20, base - 14, "x");
+			plot(part, 20, base - 14, "x");
 		}, "d");
 		if (frame % 6 >= 3) {
-			dot(grid, 16, base - 8, "s");
-			dot(grid, 25, base - 6, "e");
+			plot(grid, 16, base - 8, "s");
+			plot(grid, 25, base - 6, "e");
 		}
 	}
 
@@ -2571,19 +2571,19 @@ echo "updated $dir"`;
 		disc(grid, 24, base - 3, 8, 2.4, "e");
 		disc(grid, 8, base - 13 - breath, 1.1, 1.4, "p");
 		disc(grid, 9, base - 6 - breath, 2.6, 2, "e");
-		for (const dx of [-1, 0, 1]) dot(grid, 9 + dx, base - 9 - breath, "b");
-		dot(grid, 5, base - 7 - breath, "P");
+		for (const dx of [-1, 0, 1]) plot(grid, 9 + dx, base - 9 - breath, "b");
+		plot(grid, 5, base - 7 - breath, "P");
 		// Three z's, each drifting up and out in turn.
 		const spots = [[29, base - 17], [32, base - 23], [35, base - 29]];
 		for (let i = 0; i < spots.length; i++) {
 			if ((frame + i * 2) % 8 > 4) continue;
 			const [x, y] = spots[i];
 			for (let k = 0; k < 3; k++) {
-				dot(grid, x + k, y, "l");
-				dot(grid, x + k, y + 3, "l");
+				plot(grid, x + k, y, "l");
+				plot(grid, x + k, y + 3, "l");
 			}
-			dot(grid, x + 2, y + 1, "l");
-			dot(grid, x + 1, y + 2, "l");
+			plot(grid, x + 2, y + 1, "l");
+			plot(grid, x + 1, y + 2, "l");
 		}
 	}
 
@@ -2597,7 +2597,7 @@ echo "updated $dir"`;
 			for (let y = cy - r; y <= cy + r; y++) {
 				for (let x = cx - r; x <= cx + r; x++) {
 					const d = Math.hypot(x - cx, y - cy);
-					if (d <= r && d > r - 2.3) dot(part, x, y, d > r - 1.1 ? "t" : "u");
+					if (d <= r && d > r - 2.3) plot(part, x, y, d > r - 1.1 ? "t" : "u");
 				}
 			}
 			const turn = (frame / hamsterFrames.running) * Math.PI * 2;
@@ -2608,8 +2608,8 @@ echo "updated $dir"`;
 			disc(part, cx, cy, 1.8, 1.8, "n");
 			stroke(part, cx, cy + 2, cx, 38, "r");
 			for (let x = 11; x <= 29; x++) {
-				dot(part, x, 38, "u");
-				dot(part, x, 39, "t");
+				plot(part, x, 38, "u");
+				plot(part, x, 39, "t");
 			}
 		});
 		// The far pair of legs runs behind the body, the near pair in front of it.
@@ -2633,11 +2633,11 @@ echo "updated $dir"`;
 		disc(grid, cx, feet - 3 + lift, 4.4, 2, "e");
 		disc(grid, cx + 4, feet - 13 + lift, 1, 1.3, "p");
 		disc(grid, cx + 9, feet - 7 + lift, 2.4, 1.9, "e");
-		dot(grid, cx + 7, feet - 11 + lift, "W");
-		dot(grid, cx + 8, feet - 11 + lift, "d");
-		dot(grid, cx + 7, feet - 10 + lift, "d");
-		dot(grid, cx + 8, feet - 10 + lift, "d");
-		dot(grid, cx + 11, feet - 8 + lift, "P");
+		plot(grid, cx + 7, feet - 11 + lift, "W");
+		plot(grid, cx + 8, feet - 11 + lift, "d");
+		plot(grid, cx + 7, feet - 10 + lift, "d");
+		plot(grid, cx + 8, feet - 10 + lift, "d");
+		plot(grid, cx + 11, feet - 8 + lift, "P");
 	}
 
 	function hamsterSprite(pose, frame) {
@@ -3670,12 +3670,15 @@ echo "updated $dir"`;
 	});
 
 	function ensure(session) {
-		if (!session || stopped || !conf().showPanel) return;
+		if (!session || stopped || !conf().showPanel) return false;
 		try {
 			if (layout.PanelState("hub", session.id) === "closed") {
 				layout.OpenPanel("hub", { sessionId: session.id, mode: "open" });
 			}
-		} catch (_) {}
+			return true;
+		} catch (_) {
+			return false;
+		}
 	}
 
 	try {
@@ -3686,7 +3689,8 @@ echo "updated $dir"`;
 		for (let i = 0; i < 40; i++) {
 			if (stopped) return;
 			try {
-				ensure(sessions.Routed());
+				const s = sessions.Routed();
+				if (s && ensure(s)) return;
 			} catch (_) {}
 			await task.wait(0.5);
 		}
@@ -3697,15 +3701,20 @@ echo "updated $dir"`;
 		while (!stopped) {
 			await task.wait(5);
 			if (stopped) break;
+			let refreshed = false;
 			try {
 				const routed = sessions.Routed();
 				syncPower(routed);
 				hamsterSync();
 				if (routed) watchSession(routed);
-				if (!stopped && routed?.busy) refreshPanel();
+				if (!stopped && routed?.busy) {
+					refresh();
+					refreshed = true;
+				}
 			} catch (_) {}
 			if (stopped) break;
-			if (++ticks % 6 === 0) refresh();
+			// A busy tick already refreshed everything; skip the 30s sweep on the same tick.
+			if (++ticks % 6 === 0 && !refreshed) refresh();
 		}
 	});
 

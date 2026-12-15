@@ -209,6 +209,12 @@ const userRows = [
 	{ id: "msg_u2", type: "user", text: "second request", time: { created: t0 + 5500 } },
 	{ id: "msg_u1", type: "user", text: "first request", time: { created: t0 } },
 ];
+// 60 requests, newest first; the server hands them over in pages of 20.
+const manyUserRows = Array.from({ length: 60 }, (_, i) => {
+	const n = 60 - i;
+	return { id: "msg_m" + n, type: "user", text: "request " + n, time: { created: t0 + n * 1000 } };
+});
+const manySession = Object.assign({}, session, { id: "ses_many", title: "Many turns", busy: false, status: "idle", updated: now - 2000 });
 
 const diffFiles = [
 	{ path: "init.js", status: "modified", added: 40, removed: 2 },
@@ -223,33 +229,36 @@ const diffDoc = {
 	Close() { this.closed = true; },
 };
 
-const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, prefsGets: 0, userFetches: 0, runs: [], surfaces: [], uploads: [], releases: [] };
+const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, refreshLog: [], prefsGets: 0, userFetches: 0, runs: [], surfaces: [], uploads: [], releases: [] };
 let routed = session;
 let failUser = false;
-let panelState = "visible";
+let panelState = "closed";
 let allowSurface = true;
 let surfaceSeq = 0;
 let onUpload = null;
 let processResult = { ok: true, code: 0, stdout: "updated /tmp/plugins/opencode-hub", stderr: "", timedOut: false };
+
+const defaultTurns = [
+	{ role: "user", messageId: "msg_u1", timestamp: t0, text: "first request" },
+	{ role: "assistant", messageId: "msg_a1", timestamp: t0 + 2000, text: "done" },
+	{ role: "user", messageId: "msg_u2", timestamp: t0 + 5500, text: "second request" },
+	{ role: "assistant", messageId: "msg_a2", timestamp: t0 + 6000, text: "second" },
+];
+let timelineTurns = defaultTurns;
 
 const services = {
 	Sessions: {
 		Changed: signal(),
 		RoutedChanged: signal(),
 		Routed: () => routed,
-		Get: (id) => ({ ses_kid: child, ses_idle: idleSession, ses_error: errorSession, ses_wait: waitSession, ses_storm: stormSession }[id] || session),
+		Get: (id) => ({ ses_kid: child, ses_idle: idleSession, ses_error: errorSession, ses_wait: waitSession, ses_storm: stormSession, ses_many: manySession }[id] || session),
 		List: () => [session, child],
 	},
 	Models: { Get: () => ({ modelName: "deepseek-v4", contextLimit: 100_000 }) },
 	Timeline: {
 		Changed: signal(),
 		ActiveMessageChanged: signal(),
-		Turns: () => [
-			{ role: "user", messageId: "msg_u1", timestamp: t0, text: "first request" },
-			{ role: "assistant", messageId: "msg_a1", timestamp: t0 + 2000, text: "done" },
-			{ role: "user", messageId: "msg_u2", timestamp: t0 + 5500, text: "second request" },
-			{ role: "assistant", messageId: "msg_a2", timestamp: t0 + 6000, text: "second" },
-		],
+		Turns: () => timelineTurns,
 		ActiveMessage: () => null,
 		ScrollToMessage: (...a) => calls.scrolled.push(a),
 	},
@@ -264,6 +273,16 @@ const services = {
 			if (url.includes("type=user")) {
 				calls.userFetches++;
 				if (failUser) return { ok: false, status: 500, error: "offline" };
+				if (url.includes("/ses_many/")) {
+					const query = new URLSearchParams(url.split("?")[1]);
+					const page = (a, b, next) => ({ ok: true, json: { data: manyUserRows.slice(a, b), cursor: { previous: null, next } } });
+					const cur = query.get("cursor");
+					if (!cur) return page(0, 20, "older+user=");
+					if (query.has("order")) return { ok: false, status: 400 };
+					if (cur === "older+user=") return page(20, 40, "older+user2=");
+					if (cur === "older+user2=") return page(40, 60, null);
+					return { ok: false, status: 400 };
+				}
 				return { ok: true, json: { data: userRows, cursor: null } };
 			}
 			if (url.startsWith("/api/session/ses_1/message?")) {
@@ -353,18 +372,18 @@ const prefs = (() => {
 	};
 })();
 
-function handle() {
-	return { Refresh() { calls.refreshes++; }, Withdraw() {} };
+function handle(tag) {
+	return { Refresh() { calls.refreshes++; calls.refreshLog.push(tag); }, Withdraw() {} };
 }
 
 const ctx = {
 	GetService: (name) => services[name],
-	AddSlot: (spec) => { calls.slots.push(spec); return handle(); },
-	AddPanel: (spec) => { calls.panes.push(spec); return handle(); },
-	AddSettingsPage: (spec) => { calls.settings = spec; return handle(); },
-	AddDialog: (spec) => { calls.dialog = spec; return handle(); },
-	AddTitlebarItem: (spec) => { calls.title = spec; return handle(); },
-	AddComposerPill: (spec) => { calls.pill = spec; return handle(); },
+	AddSlot: (spec) => { calls.slots.push(spec); return handle(spec.at); },
+	AddPanel: (spec) => { calls.panes.push(spec); return handle("panel:" + spec.id); },
+	AddSettingsPage: (spec) => { calls.settings = spec; return handle("settings"); },
+	AddDialog: (spec) => { calls.dialog = spec; return handle("dialog"); },
+	AddTitlebarItem: (spec) => { calls.title = spec; return handle("title"); },
+	AddComposerPill: (spec) => { calls.pill = spec; return handle("pill"); },
 	AddCommand: (spec) => calls.commands.push(spec),
 	Disposing: signal(),
 };
@@ -440,6 +459,16 @@ async function settle(rounds, stepMs) {
 	check("bar shows change totals", texts(bar).includes("+48") && texts(bar).includes("−8"), texts(bar));
 	check("bar drops vanity counters", !texts(bar).includes("messages") && !texts(bar).includes("hours"), texts(bar));
 	check("bar shows turn timing", texts(bar).includes("this turn"), texts(bar));
+	check("bar draws the status dot", walkFind(bar, (n) => n.kind === "box" && String(n.props?.key || "").indexOf("dot-") === 0 && n.props.fill === "status-success"));
+	// The panel starts closed: the startup ensure must open it exactly once, and must not
+	// keep reopening one the user closed afterwards.
+	panelState = "closed";
+	const opensBefore = calls.panes.filter((e) => Array.isArray(e) && e[0] === "hub").length;
+	check("startup opens a closed panel exactly once", opensBefore === 1, String(opensBefore));
+	await settle(6, 500);
+	const opensAfter = calls.panes.filter((e) => Array.isArray(e) && e[0] === "hub").length;
+	check("startup does not reopen a panel the user closed", opensAfter === opensBefore, opensBefore + " -> " + opensAfter);
+	panelState = "visible";
 
 	const panelSpec = calls.panes.find((p) => p.id === "hub" && p.render);
 	check("panel registered", !!panelSpec);
@@ -576,6 +605,44 @@ async function settle(rounds, stepMs) {
 	panelRender("ses_storm");
 	await settle(2);
 	check("a failed directory fetch is throttled for a minute", calls.userFetches === firstFetch, String(firstFetch) + " -> " + String(calls.userFetches));
+	failUser = false;
+	routed = session;
+	// The directory pages with the same cursor contract as the workflow and keeps only
+	// the newest 30 requests, however many pages the server needed.
+	routed = manySession;
+	panelRender("ses_many");
+	await settle(4);
+	const manyPanel = panelRender("ses_many");
+	const roundIds = [];
+	walk(manyPanel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key.indexOf("hub-round-text-") === 0) roundIds.push(key.slice("hub-round-text-".length));
+	});
+	check("directory keeps the newest 30 requests across pages",
+		roundIds.length === 30 && roundIds[0] === "msg_m60" && roundIds[29] === "msg_m31",
+		roundIds.length + " rows, first " + roundIds[0] + ", last " + roundIds[roundIds.length - 1]);
+	routed = session;
+	// When the server fetch fails, the timeline fallback must keep the same 30-request window.
+	const longTurns = [];
+	for (let i = 1; i <= 35; i++) {
+		longTurns.push({ role: "user", messageId: "msg_t" + i, timestamp: t0 + i * 1000, text: "turn " + i });
+		longTurns.push({ role: "assistant", messageId: "msg_ta" + i, timestamp: t0 + i * 1000 + 500, text: "" });
+	}
+	timelineTurns = longTurns;
+	failUser = true;
+	routed = stormSession;
+	panelRender("ses_storm");
+	await settle(2);
+	const stormPanel = panelRender("ses_storm");
+	const fallbackIds = [];
+	walk(stormPanel, (node) => {
+		const key = String(node.props?.key || "");
+		if (key.indexOf("hub-round-text-") === 0) fallbackIds.push(key.slice("hub-round-text-".length));
+	});
+	check("timeline fallback keeps the newest 30 requests",
+		fallbackIds.length === 30 && fallbackIds[0] === "msg_t35" && fallbackIds[29] === "msg_t6",
+		fallbackIds.length + " rows, first " + fallbackIds[0] + ", last " + fallbackIds[fallbackIds.length - 1]);
+	timelineTurns = defaultTurns;
 	failUser = false;
 	routed = session;
 	check("panel shows context make-up", texts(panel).includes("last step") && texts(panel).includes("Cache"), texts(panel));
@@ -742,6 +809,10 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 		const fresh = calls.uploads.slice(before).filter((u) => u.id === petId[sessionId]);
 		return fresh.length ? fresh[fresh.length - 1].hash : null;
 	};
+	// Prime with the opposite palette so the first measured paint always uploads, whatever
+	// frame the running animation happened to stop on.
+	clock = new Date(2024, 0, 2, 23, 0, 0).getTime();
+	paint("ses_1");
 	clock = new Date(2024, 0, 2, 12, 0, 0).getTime();
 	const noon = paint("ses_1");
 	clock = new Date(2024, 0, 2, 23, 0, 0).getTime();
@@ -823,10 +894,24 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	const refreshBefore = calls.refreshes;
 	await settle(6, 5000);
 	check("5s ticker keeps refreshing the panel", calls.refreshes > refreshBefore, String(refreshBefore) + " -> " + String(calls.refreshes));
+	// While a session is busy the bar's turn clock and the title chip must stay as fresh as
+	// the panel: five 5s ticks may contain at most one 30s sweep, so four refreshes of each
+	// cannot come from it.
+	routed = session;
+	const barBefore = calls.refreshLog.filter((tag) => tag === "window.bottom").length;
+	const titleBefore = calls.refreshLog.filter((tag) => tag === "title").length;
+	await settle(5, 5000);
+	const barAfter = calls.refreshLog.filter((tag) => tag === "window.bottom").length;
+	const titleAfter = calls.refreshLog.filter((tag) => tag === "title").length;
+	check("the busy ticker refreshes the bar and title, not only the panel",
+		barAfter - barBefore >= 4 && titleAfter - titleBefore >= 4,
+		"bar " + barBefore + " -> " + barAfter + ", title " + titleBefore + " -> " + titleAfter);
 	panelState = "closed";
 	routed = session;
+	const opensAtRoute = calls.panes.filter((entry) => Array.isArray(entry) && entry[0] === "hub").length;
 	services.Sessions.RoutedChanged.Fire(session);
-		check("routing a session opens a closed panel", calls.panes.some((entry) => Array.isArray(entry) && entry[0] === "hub" && entry[1] && entry[1].sessionId === "ses_1"), JSON.stringify(calls.panes.filter((entry) => Array.isArray(entry))));
+	const opensAfterRoute = calls.panes.filter((entry) => Array.isArray(entry) && entry[0] === "hub").length;
+	check("routing a session opens a closed panel", opensAfterRoute === opensAtRoute + 1, opensAtRoute + " -> " + opensAfterRoute);
 
 	// Auto-update: the tarball is fetched and installed by one supervised /bin/sh run.
 	check("update announces without installing when the pref is off", calls.runs.length === 0, String(calls.runs.length));
