@@ -322,7 +322,12 @@ const services = {
 		UpdateRgba: (id, pixels, w, h) => {
 			if (!allowSurface) return false;
 			const hash = hashPixels(pixels);
-			calls.uploads.push({ id, w, h, hash });
+			// Track the pet outline separately from the moving landscape.
+			let outline = 0;
+			for (let i = 0; i < pixels.length; i += 16) {
+				if (pixels[i] === 72 && pixels[i + 1] === 46 && pixels[i + 2] === 41) outline = Math.imul(outline, 31) + i;
+			}
+			calls.uploads.push({ id, w, h, hash, outline });
 			// Only the newest picture is kept: a check that counts a colour reads it right away.
 			calls.lastUpload = { hash, w, pixels: pixels.slice() };
 			// The host redraws the panel on the next frame after a surface upload, never inside it.
@@ -729,6 +734,8 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 
 	const runningHash = lastFrame("ses_1");
 	petPanel("ses_wait");
+	const outlineOf = (id) => calls.uploads.findLast(u => u.id === petId[id]).outline;
+	const waitingOutline = outlineOf("ses_wait");
 	const waitingHash = lastFrame("ses_wait");
 	petPanel("ses_idle");
 	const sleepingHash = lastFrame("ses_idle");
@@ -761,23 +768,23 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	const runningHashes = new Set();
 	for (let i = 0; i < 5; i++) {
 		await settle(1, 200);
-		runningHashes.add(lastFrame("ses_1"));
+		runningHashes.add(outlineOf("ses_1"));
 	}
-	const beforeBite = lastFrame("ses_1");
+	const beforeBite = outlineOf("ses_1");
 	surfaceNode.props.onPointerDown({});
 	petPanel("ses_1");
-	const biteHashes = new Set([lastFrame("ses_1")]);
+	const biteHashes = new Set([outlineOf("ses_1")]);
 	await settle(1, 200);
-	biteHashes.add(lastFrame("ses_1"));
+	biteHashes.add(outlineOf("ses_1"));
 	check("the hamster chews when the habitat is pressed", biteHashes.size === 2 && !biteHashes.has(beforeBite),
 		[...biteHashes].join(" / "));
 	petPanel("ses_wait");
-	check("feeding one session leaves another alone", lastFrame("ses_wait") === waitingHash, String(lastFrame("ses_wait")));
+	check("feeding one session leaves another alone", outlineOf("ses_wait") === waitingOutline, String(outlineOf("ses_wait")));
 	petPanel("ses_1");
 	await settle(3, 600);
 	petPanel("ses_1");
-	check("the bite ends and the wheel returns", runningHashes.has(lastFrame("ses_1")) && !biteHashes.has(lastFrame("ses_1")),
-		String(lastFrame("ses_1")));
+	check("the bite ends and the wheel returns", runningHashes.has(outlineOf("ses_1")) && !biteHashes.has(outlineOf("ses_1")),
+		String(outlineOf("ses_1")));
 
 	const togglePet = byKey(calls.settings.render(), "hub-switch-showHamster");
 	let hamsterOk = !!togglePet;
@@ -817,7 +824,7 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	const noon = paint("ses_1");
 	clock = new Date(2024, 0, 2, 23, 0, 0).getTime();
 	const night = paint("ses_1");
-	clock = new Date(2024, 0, 3, 12, 0, 0).getTime();
+	clock = new Date(2024, 0, 2, 12, 0, 0).getTime();
 	const noonAgain = paint("ses_1");
 	check("the habitat follows the wall clock", !!noon && !!night && noon !== night && noonAgain === noon,
 		[noon, night, noonAgain].join(" / "));
@@ -954,6 +961,56 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	const firefliesDay = ink(paint("ses_idle"), [230, 245, 138]);
 	check("fireflies come out at night", firefliesNight > 0 && firefliesDay === 0,
 		[firefliesNight, firefliesDay].join(" / "));
+
+	const skyAt = (hour) => {
+		clock = new Date(2024, 0, 3, hour).getTime();
+		paint("ses_idle");
+		const { pixels, w } = calls.lastUpload;
+		let x = 0, y = 0, count = 0, left = false, right = false;
+		for (let i = 0; i < pixels.length; i += 4) {
+			const col = (i / 4) % w;
+			if (pixels[i] === 59 && pixels[i + 1] === 122 && pixels[i + 2] === 75) {
+				if (col < w / 2 - 192) left = true;
+				if (col >= w / 2 + 192) right = true;
+			}
+			if (pixels[i] !== 255 || pixels[i + 1] !== 224 || pixels[i + 2] !== 102) continue;
+			x += col; y += Math.floor(i / 4 / w); count++;
+		}
+		return { x: x / count, y: y / count, left, right };
+	};
+	const morning = skyAt(8), midday = skyAt(12), evening = skyAt(16);
+	check("both wings have trees", midday.left && midday.right, JSON.stringify(midday));
+	check("sun rises and sets along an arc", morning.x < midday.x && midday.x < evening.x
+		&& morning.y > midday.y && evening.y > midday.y, JSON.stringify([morning, midday, evening]));
+	skyAt(12);
+
+	// Sample only scenery outside the wheel, independent of pose and blinking.
+	function landscapeFrame(id) {
+		petPanel(id, 640);
+		const { pixels, w } = calls.lastUpload;
+		const clouds = [], leaves = [], trunks = [];
+		for (let y = 0; y < 44; y++) {
+			for (let x = 0; x < w / 4; x++) {
+				if (Math.abs(x - w / 8) < 26) continue;
+				const i = (4 * y * w + 4 * x) * 4;
+				const rgb = pixels[i] * 65536 + pixels[i + 1] * 256 + pixels[i + 2];
+				if (rgb === 0xffffff) clouds.push(i);
+				if (rgb === 0x3b7a4b) leaves.push(i);
+				if (rgb === 0x65473c) trunks.push(i);
+			}
+		}
+		return [clouds, leaves, trunks].map(a => a.join(","));
+	}
+	const grove = landscapeFrame("ses_idle");
+	clock += 1400;
+	const breeze = landscapeFrame("ses_idle");
+	const other = landscapeFrame("ses_wait");
+	check("clouds drift and crowns sway with fixed trunks", grove.every(Boolean) && grove[0] !== breeze[0]
+		&& grove[1] !== breeze[1] && grove[2] === breeze[2]);
+	check("sessions have distinct groves and cloud shapes", other[2] !== grove[2] && other[0] !== breeze[0]);
+	petPanel("ses_idle", 320); // Force a new upload instead of sampling the other cached surface.
+	check("returning to a session preserves scenery", landscapeFrame("ses_idle").join("/") === breeze.join("/"));
+	clock -= 1400;
 
 	const rainy = paint("ses_error");
 	const rainOnError = ink(rainy, [143, 169, 190]);

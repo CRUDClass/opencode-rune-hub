@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.8.1";
+const VERSION = "0.9.0";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -2397,18 +2397,18 @@ echo "updated $dir"`;
 		"aaaaaaaaaafaaaaaaaaaaaaaaacaaaaaaaaalllllaaaaaaa",
 		"aaaaaaaaaaaaaaaaaaaaaaaafaaaaaaaaaaallmllaaafaaa",
 		"aaaaafffaaaaaaaaaaaaaaaaaaaaaaaaaaaaalllaaaaaaaa",
-		"cffffffffffccccccccccccccccccccccccccccccccccccc",
-		"cccccccfffffjjjcccccccccfccccccccccccccccccccccc",
-		"cccccccccccccccccccccccccccccccfffcccccccccccccc",
-		"cccckkkccccccccccccccccccccfffffffffcccccccccccc",
-		"ccckkkkkcccccccccckkcccccccckkkccccccccccccccccc",
-		"cckkkkkkkcccccccjjkqkccccckkqqkkcccccccccccccccc",
-		"cckkkkkkkcccjjjkkqqkkiciikkqkkiicccccccccccccccc",
-		"iiiqqkkkjjjjiiiiiiiijjjjjjjjiiiiiiiiiiiiiiiijjjj",
-		"jjjjrriiiiiiiiiiiiiiiiiiiiiijjjjiiiiiiiijjjjiiii",
-		"iiiiriiiiiiiivvgviiiiiiiiiiiiiiijqkkqjjjiiiikkii",
-		"iiiiriiiigggvggviiiiiigvgiiiiiiiiiiiiixxgiikkkki",
-		"iiiiriiigggvgggvgiiiivggvggiiiiiiiiiigxgvgigvggi",
+		"cccccccccccccccccccccccccccccccccccccccccccccccc",
+		"ccccccccccccjjjccccccccccccccccccccccccccccccccc",
+		"cccccccccccccccccccccccccccccccccccccccccccccccc",
+		"cccccccccccccccccccccccccccccccccccccccccccccccc",
+		"cccccccccccccccccccccccccccccccccccccccccccccccc",
+		"ccccccccccccccccjjcccccccccccccccccccccccccccccc",
+		"ccccccccccccjjjcccccciciiccccciicccccccccccccccc",
+		"iiiiiiiijjjjiiiiiiiijjjjjjjjiiiiiiiiiiiiiiiijjjj",
+		"jjjjiiiiiiiiiiiiiiiiiiiiiiiijjjjiiiiiiiijjjjiiii",
+		"iiiiiiiiiiiiivvgviiiiiiiiiiiiiiijiiiijjjiiiiiiii",
+		"iiiiiiiiigggvggviiiiiigvgiiiiiiiiiiiiixxgiiiiiii",
+		"iiiiiiiigggvgggvgiiiivggvggiiiiiiiiiigxgvgigvggi",
 		"vvgggggvvgggggggggggggggggggggggggggvvggggggvggg",
 		"vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv",
 		"tntonttttnnontnnotntttttttnnttttootntttttttnnttt",
@@ -2715,16 +2715,12 @@ echo "updated $dir"`;
 		V: "#6BAA48",
 		I: "#7FB0A2",
 	});
-	// The stars are the stray pixels of the top sky rows; by day they go back to sky, while the
-	// sun and the cloud band underneath keep their colours.
+	// Clear the night sky before placing the sun across the full panel.
 	const hamsterLandscapeDay = hamsterLandscape.map((row, y) => {
 		const terrain = y < 8 ? 0 : y < 8 + hamsterTerrain.length * 2 ? Math.floor((y - 8) / 2) : 22;
 		if (terrain === 7) return row.replace(/j/g, "f");
 		if (terrain < 1 || terrain > 5) return row;
-		return [...row].map((pixel, x) => {
-			if (pixel === "f" || pixel === "c") return "a";
-			return pixel === "l" || pixel === "m" ? (x < 72 ? "a" : pixel) : pixel;
-		}).join("");
+		return row.replace(/[fclm]/g, "a");
 	});
 
 	const SCENE_COLS = hamsterLandscape[0].length;
@@ -2755,21 +2751,20 @@ echo "updated $dir"`;
 	const hamsterScenes = new Map();
 	const HAMSTER_SCENES = 4;
 
-	// The habitat follows the wall clock: daylight from six to six, and every open scene is
-	// repainted when the hour crosses over.
+	let sunStep = -1;
 	function hamsterSync() {
-		let hour = 22;
-		try {
-			hour = new Date(now()).getHours();
-		} catch (_) {}
-		const mode = hour >= 6 && hour < 18 ? "day" : "night";
-		if (mode === hamsterMode) return false;
+		const date = new Date(now());
+		const minutes = date.getHours() * 60 + date.getMinutes() - 360;
+		const step = minutes >= 0 && minutes < 720 ? Math.floor(minutes / 10) : -1;
+		const mode = step < 0 ? "night" : "day";
+		if (mode === hamsterMode && step === sunStep) return false;
+		sunStep = step;
 		hamsterMode = mode;
 		hamsterInk = hamsterInks[mode];
 		hamsterHex = mode === "day" ? hamsterDay : hamsterPalette;
 		hamsterScene = mode === "day" ? hamsterLandscapeDay : hamsterLandscape;
 		for (const scene of hamsterScenes.values()) {
-			scene.background = hamsterBackground(scene.cols, scene.left);
+			scene.tick = null;
 			scene.key = null;
 		}
 		// The panel memo was built with the old colours: ask for a rebuild so the box fallback,
@@ -2811,21 +2806,99 @@ echo "updated $dir"`;
 		return art;
 	}
 
-	// The habitat is painted once per width: the landscape at surface resolution, padded with
-	// each row's own edge colour exactly as the box renderer padded it.
-	function hamsterBackground(cols, left) {
-		const width = cols * SURFACE_PX;
-		const out = new Uint32Array(width * SCENE_ROWS * SURFACE_PX);
+	// Stable per-session randomness. Keep the middle clear for the wheel.
+	function habitatLayout(sessionId, cols) {
+		let seed = 2166136261;
+		for (const ch of sessionId) seed = Math.imul(seed ^ ch.charCodeAt(0), 16777619);
+		function pick(min, max) {
+			seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+			return min + Math.floor(seed / 4294967296 * (max - min + 1));
+		}
+		const trees = [], clouds = [];
+		const wing = Math.floor((cols - 48) / 2);
+		for (const side of [0, 1]) {
+			const count = pick(Math.ceil(wing / 42), Math.floor(wing / 20));
+			const gap = wing / count;
+			for (let i = 0; i < count; i++) {
+				const x = Math.floor(i * gap) + pick(9, Math.floor(gap) - 9);
+				trees.push({ x: side ? cols - 1 - x : x, height: pick(13, 23), radius: pick(4, 7),
+					pine: pick(0, 2) === 0, phase: pick(0, 15) });
+			}
+		}
+		const count = pick(Math.ceil(cols / 80), Math.floor(cols / 36));
+		for (let i = 0; i < count; i++) {
+			clouds.push({ x: Math.floor(i * cols / count) + pick(0, 12), y: pick(11, 19),
+				width: pick(14, 28), height: pick(3, 6), peak: pick(4, 10), speed: pick(1, 3) });
+		}
+		return { trees, clouds };
+	}
+
+	function windTick() {
+		return motionLevel() === "full" ? Math.floor(now() / 400) : 0;
+	}
+
+	function habitatRows(layout, cols, left, tick) {
+		const rows = hamsterScene.map((row, y) => habitatRow(row, y, cols, left));
+		function span(y, x, text) {
+			const row = rows[y];
+			rows[y] = row.slice(0, x) + text + row.slice(x + text.length);
+		}
+		for (const cloud of layout.clouds) {
+			const x = (cloud.x + Math.floor(tick * cloud.speed / 4)) % cols;
+			for (let dy = 0; dy < cloud.height; dy++) {
+				const y = cloud.y + dy;
+				for (let i = 0; i < cloud.width; i++) {
+					const dx = (x + i) % cols;
+					const rise = Math.max(cloud.height - Math.floor(Math.abs(i - cloud.peak) / 2),
+						cloud.height - 2 - Math.floor(Math.abs(i - cloud.width * 0.72) / 3), 1);
+					if (dy + rise >= cloud.height && !"lm".includes(rows[y][dx])) span(y, dx, "f");
+				}
+			}
+		}
+		for (const tree of layout.trees) {
+			const top = hamsterGround - tree.height;
+			const depth = tree.height - 5;
+			const wind = Math.sin(tick * 0.52 + tree.phase);
+			for (let dy = 0; dy < depth; dy++) {
+				const t = dy / depth;
+				const radius = Math.round(tree.radius * (tree.pine ? 0.14 + t * 0.65 + (dy % 4) / 13 : Math.sqrt(4 * t * (1 - t))));
+				const x = tree.x + Math.round(wind * (1 - t) * 1.6);
+				span(top + dy, x - radius, "q".repeat(Math.ceil(radius / 2)) + "k".repeat(1 + radius + Math.floor(radius / 2)));
+			}
+			for (let y = hamsterGround - 5; y < hamsterGround; y++) span(y, tree.x - 1, "rr");
+		}
+		return rows;
+	}
+
+	function habitatRow(row, y, cols, left) {
+		const tile = hamsterScene[y].slice(0, 24);
+		const right = cols - SCENE_COLS - left;
+		const west = [...tile].reverse().join("").repeat(Math.ceil(left / tile.length));
+		let line = west.slice(west.length - left) + row + tile.repeat(Math.ceil(right / tile.length)).slice(0, right);
+		if (sunStep < 0) return line;
+		const progress = sunStep / 72;
+		const top = 12 - Math.round(10 * Math.sin(Math.PI * progress));
+		const dy = y - top;
+		if (dy < 0 || dy >= 8) return line;
+		const inset = dy < 2 || dy >= 6 ? 2 : 0;
+		const x = 4 + Math.round((cols - 18) * progress) + inset;
+		const sun = inset ? "llllll" : dy < 4 ? "llllllllll" : "llllmmllll";
+		return line.slice(0, x) + sun + line.slice(x + sun.length);
+	}
+
+	function hamsterBackground(scene, tick) {
+		const { cols, left, width, background: out } = scene;
+		const rows = habitatRows(scene.layout, cols, left, tick);
 		const line = new Uint32Array(width);
 		for (let y = 0; y < SCENE_ROWS; y++) {
-			const row = hamsterScene[y];
+			const row = rows[y];
 			for (let x = 0; x < cols; x++) {
-				const color = hamsterInk[row[Math.min(SCENE_COLS - 1, Math.max(0, x - left))]];
+				const color = hamsterInk[row[x]];
 				for (let k = 0; k < SURFACE_PX; k++) line[x * SURFACE_PX + k] = color;
 			}
 			for (let k = 0; k < SURFACE_PX; k++) out.set(line, (y * SURFACE_PX + k) * width);
 		}
-		return out;
+		scene.tick = tick;
 	}
 
 	function hamsterPaint(target, width, rows, left, top) {
@@ -2868,7 +2941,8 @@ echo "updated $dir"`;
 				height: height,
 				cols: cols,
 				left: left,
-				background: hamsterBackground(cols, left),
+				layout: habitatLayout(sessionId, cols),
+				background: new Uint32Array(pixels.length),
 				pixels: pixels,
 				bytes: new Uint8Array(pixels.buffer),
 				key: null,
@@ -2977,8 +3051,7 @@ echo "updated $dir"`;
 	}
 
 	// The box fallback paints from rows, so the same decor goes through the same landscape.
-	function hamsterSceneWith(decor) {
-		const rows = hamsterScene.slice();
+	function hamsterSceneWith(decor, rows, left) {
 		for (const sprite of decor.sprites) {
 			for (let y = 0; y < sprite.rows.length; y++) {
 				const ty = sprite.top + y;
@@ -2986,7 +3059,7 @@ echo "updated $dir"`;
 				const line = sprite.rows[y];
 				let row = rows[ty];
 				for (let x = 0; x < line.length; x++) {
-					const tx = sprite.left + x;
+					const tx = left + sprite.left + x;
 					if (line[x] === "." || tx < 0 || tx >= row.length) continue;
 					row = row.slice(0, tx) + line[x] + row.slice(tx + 1);
 				}
@@ -2995,7 +3068,7 @@ echo "updated $dir"`;
 		}
 		for (const mark of decor.marks) {
 			if (mark[1] < 0 || mark[1] >= rows.length || mark[0] < 0 || mark[0] >= rows[mark[1]].length) continue;
-			rows[mark[1]] = rows[mark[1]].slice(0, mark[0]) + mark[2] + rows[mark[1]].slice(mark[0] + 1);
+			rows[mark[1]] = rows[mark[1]].slice(0, left + mark[0]) + mark[2] + rows[mark[1]].slice(left + mark[0] + 1);
 		}
 		return rows;
 	}
@@ -3011,7 +3084,9 @@ echo "updated $dir"`;
 		const scene = hamsterScenes.get(sessionId);
 		if (!scene) return false;
 		const key = hamsterSceneKey(sessionId, pose, frame, status);
-		if (scene.key === key) return true;
+		const tick = windTick();
+		if (scene.key === key && scene.tick === tick) return true;
+		if (scene.tick !== tick) hamsterBackground(scene, tick);
 		const art = hamsterArt(pose, frame);
 		const decor = hamsterDecor(sessionId, status, frame);
 		scene.pixels.set(scene.background);
@@ -3086,23 +3161,24 @@ echo "updated $dir"`;
 		const art = hamsterArt(pose, frame);
 		const artTop = hamsterGround - art.rows.length;
 		const pixelHeight = 2;
-		const pixelWidth = Math.min(pixelHeight, avail / SCENE_COLS);
-		const sceneRows = hamsterSceneWith(hamsterDecor(sessionId, status, frame));
+		const cols = Math.max(SCENE_COLS, Math.floor(avail / pixelHeight));
+		const left = Math.floor((cols - SCENE_COLS) / 2);
+		const pixelWidth = avail / cols;
+		const background = habitatRows(habitatLayout(sessionId, cols), cols, left, windTick());
+		const sceneRows = hamsterSceneWith(hamsterDecor(sessionId, status, frame), background, left);
 		const pixels = sceneRows.map((row0, y) => {
-			const terrain = hamsterScene[y];
+			const start = left + art.left;
 			const i = y - artTop;
 			const sprite = i >= 0 && i < art.rows.length ? art.rows[i] : null;
 			let row = row0;
 			if (sprite) {
-				const layer = sprite.replace(/\./g, (_, offset) => terrain[art.left + offset] || terrain[terrain.length - 1]);
-				row = terrain.slice(0, art.left) + layer + terrain.slice(art.left + sprite.length);
+				const layer = sprite.replace(/\./g, (_, offset) => row0[start + offset]);
+				row = row0.slice(0, start) + layer + row0.slice(start + sprite.length);
 			}
 			return ui.row({ w: "full", h: pixelHeight, shrink: false, gap: 0 }, [
-				ui.box({ h: pixelHeight, grow: 1, fill: hamsterHex[terrain[0]] }),
 				...row.match(/(.)\1*/g).map((run) =>
 					ui.box({ w: run.length * pixelWidth, h: pixelHeight, shrink: false, fill: hamsterHex[run[0]] }),
 				),
-				ui.box({ h: pixelHeight, grow: 1, fill: hamsterHex[terrain[terrain.length - 1]] }),
 			]);
 		});
 		return ui.col({ key: "hub-hamster", w: "full", shrink: false }, [
