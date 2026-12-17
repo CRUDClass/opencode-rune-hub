@@ -93,6 +93,12 @@ The plugin ships its own version number (a folder plugin cannot read its own `pl
 
 Each upgrade rewrites files, and Rune trusts folder plugins by content hash: after the restart that loads an upgrade, the plugin asks to be enabled again. Auto-install needs a host with the `Process` service plus `curl` and `tar` (both ship with macOS and Linux).
 
+### Updating from 0.8.1 or 0.9.0
+
+Those releases did not declare the host capabilities required by the updater in `plugin.toml`. On a host that enforces plugin capabilities, `Http` and `Process` are unavailable, so **Check for updates** returns immediately without showing an error: the panel keeps showing the old version (for example `0.8.1`) and nothing appears to happen. The plugin cannot grant itself capabilities, so one manual upgrade is required.
+
+Install `0.9.1` or newer using the [Install](#install) steps (or `npm pack opencode-rune-hub@0.9.1`), reload the plugin, and approve its `network` and `process` capabilities. Starting with `0.9.1`, `plugin.toml` declares both, and automatic updates work normally.
+
 ## Notes
 
 - **Context** is the size of the last step (input + output + reasoning + cache), divided by the model's context limit. It is not a cumulative token count. The **Last step** bar breaks the same figures into cache, fresh input and output.
