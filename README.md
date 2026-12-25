@@ -1,16 +1,21 @@
 # OpenCode Hub
 
-A slim status bar, a side panel and a few quiet extras for [OpenCode (Rune)](https://opencode.ai), showing the routed session at a glance: status, model, context, cost, turn time, child agents, every request you have sent, a live trace of the current turn, uncommitted changes, the todo list and what each turn cost.
+A slim status bar, a side panel and a few quiet extras for [OpenCode Dev](https://github.com/anomalyco/opencode), showing the routed session at a glance: status, model, context, cost, turn time, child agents, every request you have sent, a live trace of the current turn, uncommitted changes, the todo list and what each turn cost.
 
 One window plugin, four surfaces, one snapshot — the bar, the panel, the assistant footer and the title chip always show the same numbers.
+
+## Host
+
+This plugin runs in **OpenCode Dev**, the desktop client developed in [anomalyco/opencode](https://github.com/anomalyco/opencode). The older standalone client, [anomalyco/opencode-rune](https://github.com/anomalyco/opencode-rune), is archived; OpenCode Dev still keeps the `rune-opencode` data directory, so the install paths below are unchanged.
 
 ## Features
 
 - **Bottom bar** — always visible under the window: status dot, model, context gauge, tokens per second, cost, a changes chip (`3 files +12 −4`) when the working tree differs, and the turn clock (`this turn 12.4s` while busy, `last turn 18.2s` when idle). Figures have a fixed width and tabular digits, so the row does not jitter as numbers change. Click the changes chip to open the diff.
+- **Workspace chip** — the current folder, between the status and the model in the bar. Click it for a searchable workspace tree: a large dialog whose main checkout is the root node and whose matching worktrees hang from a file-tree branch rail below it. Folders are checked through the host's `/api/location` resolver, so another repo with the same name or a stale project id is excluded, and a folder that is gone is hidden and counted. Clicking a node first asks to open its session; confirm to focus its open tab or start a new session there. Main repo, Current workspace, Copy path and Open containing folder are all small icon-only buttons with hover tooltips; the four use line-md animated SVG icons in one centered row (home for Main repo, check for Current workspace, clipboard for Copy path, folder for Open containing folder). The rail is strong, row gaps are generous, and the last branch stops at its stub. Non-main worktree nodes also have a delete icon button; it asks for confirmation and calls the host worktree DELETE API to remove the directory. Enter asks to open the first filter match. There is no add-workspace action. The chip starts with an aligned, self-drawn 16px worktree icon (`icons/workspace-pulse.svg`, currentColor): its node pulse uses SMIL plus a host blink loop; reduced motion holds the static state. Candidates come from the folders in sessions and tabs, so a worktree with no session and no open tab does not appear; nothing here deletes one.
 - **Side panel** — per-session tab that follows the routed session:
   - a fixed header with status, model, title, working directory, the context gauge and the turn clock; the new-version badge sits here too
   - **Last step** — a quiet three-part bar for cache, fresh input and output, with percentages
-  - **Workflow** — the current turn as a live trace: the latest step is the home card, the latest steps sit on a compact tick strip, the three most recent steps stay readable inline, and earlier steps fold into a quiet count. Nothing is selected by default: click any step (card, tick or row) to inspect it, then click it again to clear. The trace deliberately does not jump: Rune can anchor the assistant message but not a tool part inside it, and an approximate jump would be worse than none. **Open whole turn** expands every step on a thin spine, with parallel calls, skill/MCP labels, failures and diffs inline. Idle shows the last turn’s elapsed time.
+  - **Workflow** — the current turn as a live trace: the latest step is the home card, the latest steps sit on a compact tick strip, the three most recent steps stay readable inline, and earlier steps fold into a quiet count. Nothing is selected by default: click any step (card, tick or row) to inspect it, then click it again to clear. The trace deliberately does not jump: OpenCode Dev can anchor the assistant message but not a tool part inside it, and an approximate jump would be worse than none. **Open whole turn** expands every step on a thin spine, with parallel calls, skill/MCP labels, failures and diffs inline. Idle shows the last turn’s elapsed time.
   - child sessions (agents), at most three rows plus a count
   - **Changes** — the first five files added, modified, deleted or renamed, with fixed `+` / `−` columns; the list scrolls inside its own section when there are more, while its header and **Show all** stay put. Click a row or the header to open the diff viewer
   - **Todos** — the latest todo list of the turn, with a done/total progress line; the whole list scrolls inside its section, and completed items stay faint
@@ -23,16 +28,17 @@ One window plugin, four surfaces, one snapshot — the bar, the panel, the assis
 - **Feedback** — a notification when a turn finishes while the window is in the background, a two-tone chime synthesised in the plugin (no audio asset), and a keep-awake lock while the session is busy. Each has its own switch.
 - **Configurable** — accent / warning / danger colours, warning and danger thresholds, monospace mode, text size and motion (full / quiet / off). Motion follows the app’s reduce-motion setting; quiet keeps only layout transitions.
   - **Live** — refreshes on session and route changes; a 5 s ticker keeps the busy panel moving and a 30 s sweep re-reads changes, todos and receipts. No polling of the model.
-- **No telemetry** — the optional update check contacts npm. Installing an update downloads the release from npm or its mirror. Every status number comes from Rune's local session API, settings live in the host's plugin store.
+- **No telemetry** — the optional update check contacts npm. Installing an update downloads the release from npm or its mirror. Every status number comes from OpenCode Dev's local session API, settings live in the host's plugin store.
 
 ## Requirements
 
-- OpenCode (Rune) desktop with plugin contract **1.15** or newer.
+- OpenCode Dev desktop with plugin contract **1.20** or newer.
 - No build step: the plugin is a single native `init.js`.
+- **Capabilities** — `plugin.toml` declares `server-write` (the session messages behind the trace, receipts, todos and turns directory), `network` (the npm version check), `process` (the updater) and `power` (keep awake). Third-party plugins are default-deny: an undeclared privileged call fails closed, so on a host that does not read these the panel loads and stays empty.
 
 ## Install
 
-Clone the repository anywhere, then publish it into the Rune plugins directory with the bundled script (the target folder must be named `opencode-hub` to match the manifest id):
+Clone the repository anywhere, then publish it into the OpenCode Dev plugins directory with the bundled script (the target folder must be named `opencode-hub` to match the manifest id):
 
 ```sh
 git clone https://github.com/CRUDClass/opencode-rune-hub.git ~/Develop/opencode-rune-hub
@@ -57,9 +63,9 @@ No clone? Install the published package instead — `npm pack opencode-rune-hub`
 
 From a clone you can also install straight from the registry: `~/Develop/opencode-rune-hub/install.sh --npm`, which packs `opencode-rune-hub` from npm and unpacks it into the plugins directory.
 
-Then reload: **Settings › Extensions › Plugins › Reload**, or restart Rune.
+Then reload: **Settings › Extensions › Plugins › Reload**, or restart OpenCode Dev.
 
-Folder plugins are trusted by content hash; edit `init.js` and reload to pick up changes. The trace is native, so no part of it needs a full restart.
+The first run asks *Enable plugin "OpenCode Hub"?* and lists the four capabilities above; the answer is remembered by the SHA-256 of the plugin's files, so any edit asks again. Folder plugins are trusted by content hash; edit `init.js` and reload to pick up changes. The trace is native, so no part of it needs a full restart.
 
 ## Settings
 
@@ -87,30 +93,30 @@ Folder plugins are trusted by content hash; edit `init.js` and reload to pick up
 The plugin ships its own version number (a folder plugin cannot read its own `plugin.toml`), so it can tell you when npm has a newer release.
 
 - On startup it asks the npm registry for the latest published version, once, and draws a **new version** badge in the panel header when there is one. Turn the lookup off in **Settings › Hub › Check for updates**.
-- With **Install updates automatically** on (the default) it then installs that release by itself: the running window keeps its copy, and Rune loads the new files at the next start. The install is one supervised `/bin/sh` run that finds the plugin folder by `plugin.toml`, downloads the tarball from npm (npmmirror as fallback), checks the version written inside it, parses it with `node --check` when node is on `PATH`, then replaces `init.js`, `plugin.toml` and `icons/`. Updates require OpenSSL to verify npm’s SHA-512 digest. The updater stages a complete folder beside the plugin, prevents overlapping installs and restores the previous folder if the swap fails. If a forced shutdown interrupts the swap, check the sibling `.opencode-hub-update/old` backup before retrying.
+- With **Install updates automatically** on (the default) it then installs that release by itself: the running window keeps its copy, and OpenCode Dev loads the new files at the next start. The install is one supervised `/bin/sh` run that finds the plugin folder by `plugin.toml`, downloads the tarball from npm (npmmirror as fallback), checks the version written inside it, parses it with `node --check` when node is on `PATH`, then replaces `init.js`, `plugin.toml` and `icons/`. Updates require OpenSSL to verify npm’s SHA-512 digest. The updater stages a complete folder beside the plugin, prevents overlapping installs and restores the previous folder if the swap fails. If a forced shutdown interrupts the swap, check the sibling `.opencode-hub-update/old` backup before retrying.
 - **Settings › Hub › Version** shows the running version, the last check, and either **Install** (runs the same install on demand), **Check** (re-runs the lookup) or **Installed** with a reminder to restart. The row also carries the last install error.
 - **Open npm** (badge) opens the package page.
 
-Each upgrade rewrites files, and Rune trusts folder plugins by content hash: after the restart that loads an upgrade, the plugin asks to be enabled again. Auto-install needs a host with the `Process` service plus `curl` and `tar` (both ship with macOS and Linux).
+Each upgrade rewrites files, and OpenCode Dev trusts folder plugins by content hash: after the restart that loads an upgrade, the plugin asks to be enabled again. Auto-install needs a host with the `Process` service plus `curl` and `tar` (both ship with macOS and Linux).
 
 ### Updating from 0.8.1 or 0.9.0
 
 Those releases did not declare the host capabilities required by the updater in `plugin.toml`. On a host that enforces plugin capabilities, `Http` and `Process` are unavailable, so **Check for updates** returns immediately without showing an error: the panel keeps showing the old version (for example `0.8.1`) and nothing appears to happen. The plugin cannot grant itself capabilities, so one manual upgrade is required.
 
-Install `0.9.1` or newer using the [Install](#install) steps (or `npm pack opencode-rune-hub@0.9.1`), reload the plugin, and approve its `network` and `process` capabilities. Starting with `0.9.1`, `plugin.toml` declares both, and automatic updates work normally.
+Install `0.9.1` or newer (this release is `0.9.2`) using the [Install](#install) steps (or `npm pack opencode-rune-hub@0.9.2`), reload the plugin, and approve the capabilities it requests. Starting with `0.9.1`, `plugin.toml` declares the updater's `network` and `process` capabilities, and automatic updates work normally.
 
 ## Notes
 
 - **Context** is the size of the last step (input + output + reasoning + cache), divided by the model's context limit. It is not a cumulative token count. The **Last step** bar breaks the same figures into cache, fresh input and output.
 - **Cost** is the session's cumulative cost, as reported by the host.
-- **Changes** come from the host's Diff service (`Summary` and `Files`), scoped to the routed session; when the session reports a custom source, the viewer opens the git source instead. The dialog uses the host's own `ui.diffView`, so the file tree, modes and rendering are Rune's.
-- **Todos** are read from the todo tool call in the latest turn. Rune exposes no separate task store, so a list written outside that tool will not appear.
+- **Changes** come from the host's Diff service (`Summary` and `Files`), scoped to the routed session; when the session reports a custom source, the viewer opens the git source instead. The dialog uses the host's own `ui.diffView`, so the file tree, modes and rendering are OpenCode Dev's.
+- **Todos** are read from the todo tool call in the latest turn. OpenCode Dev exposes no separate task store, so a list written outside that tool will not appear.
 - **Receipts** aggregate assistant messages by `parentID`: tool count, token usage and wall time of that turn. Turns with no assistant message yet show none.
-- **Workflow** shows the current turn’s tool calls, read from the local session API. Each assistant message is one step; calls inside it may overlap in time. It is a turn timeline, not a dependency graph, because Rune does not expose tool parentage. Durations are tool start → completion. The collapsed trace keeps the newest eight steps and folds older ones into “+N earlier steps”; **Open whole turn** renders every step and stays pinned to the newest one. Everything is native UI, so a plugin reload is enough.
-  - Calls nested inside an `execute` result are shown by name, but Rune’s timeline API can only scroll to the assistant message, not to a tool part inside it. The workflow therefore drops the jump for steps: clicking a step only selects it for inspection, and no attempt is made to land on the shell, skill or MCP call. `Timeline.ScrollToMessage(sessionId, messageId, { highlight })` is the only anchor the plugin API exposes, and it is used only by the turns directory.
+- **Workflow** shows the current turn’s tool calls, read from the local session API. Each assistant message is one step; calls inside it may overlap in time. It is a turn timeline, not a dependency graph, because the host does not expose tool parentage. Durations are tool start → completion. The collapsed trace keeps the newest eight steps and folds older ones into “+N earlier steps”; **Open whole turn** renders every step and stays pinned to the newest one. Everything is native UI, so a plugin reload is enough.
+  - Calls nested inside an `execute` result are shown by name, but OpenCode Dev’s timeline API can only scroll to the assistant message, not to a tool part inside it. The workflow therefore drops the jump for steps: clicking a step only selects it for inspection, and no attempt is made to land on the shell, skill or MCP call. `Timeline.ScrollToMessage(sessionId, messageId, { highlight })` is the only anchor the plugin API exposes, and it is used only by the turns directory.
   - **Turns** lists the latest requests of the routed session, newest first (up to 30), each in the directory’s own scroll area. Clicking one jumps to that request; the active rail covers recent requests in the loaded window, older ones only while their prompt is active.
-- Rate limits are not shown because the Rune plugin API does not expose them.
-- Tested on macOS with the Rune desktop app (contract 1.15). Windows and Linux should work but are untested.
+- Rate limits are not shown because the OpenCode Dev plugin API does not expose them.
+- Checked against OpenCode Dev 0.0.0-dev-1466 (host contract 1.21) on macOS: every service, method, `ui.*` node and slot the plugin uses exists there. Windows and Linux should work but are untested.
 
 ## Releasing
 
@@ -120,17 +126,26 @@ Install `0.9.1` or newer using the [Install](#install) steps (or `npm pack openc
 # 1. bump "version" in plugin.toml
 npm run version:sync   # writes package.json + init.js
 npm run version:check  # exits 1 if the three disagree
-# 2. publish (prepack re-checks the three version values)
-npm publish --registry https://registry.npmjs.org --access public
+# 2. commit and push the version bump to main, then push the matching tag
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
-`origin` carries two push URLs (GitHub over HTTPS, GitCode over SSH), so a single `git push origin main --tags` updates both Git links in one step.
+Pushing a `v*` tag runs `.github/workflows/publish.yml`: it checks the tag against `plugin.toml`, runs the same checks as CI, then runs `npm publish` through npm Trusted Publishing (OIDC). It needs no `NPM_TOKEN`.
+
+One-time setup (requires npm 2FA):
+
+```sh
+npm trust github opencode-rune-hub --file publish.yml --repository CRUDClass/opencode-rune-hub --allow-publish --registry=https://registry.npmjs.org
+```
+
+Do not run `npm publish` by hand for the tag: the workflow publishes it.
 
 ## Checks
 
 ```sh
 node --check init.js    # syntax
-npm test                # mock-host harness, no Rune install needed
+npm test                # mock-host harness, no OpenCode Dev install needed
 npm run version:check   # plugin.toml, package.json and init.js agree
 ```
 
@@ -140,7 +155,7 @@ Ideas and UI conventions were inspired by these projects; this is an independent
 
 - [claude-hud](https://github.com/jarrodwatts/claude-hud) — always-on status line with model, context and cost.
 - [dsh-better-sidebar](https://github.com/omdsh-dev/dsh-better-sidebar) — sidebar workbench layout.
-- [Signal](https://github.com/anak1n-twelf/rune-signal) — Rune window-plugin structure, formatting and settings patterns.
+- [Signal](https://github.com/anak1n-twelf/rune-signal) — window-plugin structure, formatting and settings patterns.
 
 ## License
 

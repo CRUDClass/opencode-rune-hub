@@ -15,10 +15,12 @@ module.exports = function fixture() {
 		fs.writeFileSync(path.join(dest, "init.js"), `const VERSION = "${version}";\n`);
 		fs.writeFileSync(path.join(dest, "plugin.toml"), `id = "opencode-hub"\nversion = "${version}"\n`);
 		fs.writeFileSync(path.join(dest, "icons/hub.svg"), version);
+		fs.writeFileSync(path.join(dest, "icons/workspace-pulse.svg"), version);
+		for (const name of ["line-md-home", "line-md-check", "line-md-clipboard", "line-md-folder", "line-md-close"]) fs.writeFileSync(path.join(dest, "icons/" + name + ".svg"), version);
 	}
 	release(dir, "0.1.0");
 	release(src, "9.9.9");
-	execFileSync("tar", ["-czf", pkg, "-C", home, "package/init.js", "package/plugin.toml", "package/icons/hub.svg"]);
+	execFileSync("tar", ["-czf", pkg, "-C", home, "package/init.js", "package/plugin.toml", "package/icons/hub.svg", "package/icons/workspace-pulse.svg", "package/icons/line-md-home.svg", "package/icons/line-md-check.svg", "package/icons/line-md-clipboard.svg", "package/icons/line-md-folder.svg", "package/icons/line-md-close.svg"]);
 	const integrity = "sha512-" + createHash("sha512").update(fs.readFileSync(pkg)).digest("base64");
 	fs.writeFileSync(path.join(home, "curl"), `#!/bin/sh
 case "$*" in *registry.npmjs.org*) exit 28;; esac
@@ -39,6 +41,8 @@ cp "$HOME/release.tgz" "$2"
 		const env = { PATH: home + ":" + process.env.PATH, HOME: home, XDG_DATA_HOME: home };
 		const run = () => spawnSync(spec.program, spec.args, { env, encoding: "utf8", timeout: 10000 });
 		const icon = () => fs.readFileSync(path.join(dir, "icons/hub.svg"), "utf8");
+		const pulse = () => fs.readFileSync(path.join(dir, "icons/workspace-pulse.svg"), "utf8");
+		const lineIcon = () => fs.readFileSync(path.join(dir, "icons/line-md-clipboard.svg"), "utf8");
 		fs.appendFileSync(pkg, "bad");
 		const bad = run();
 		assert.notEqual(bad.status, 0, "corrupt package installed");
@@ -65,6 +69,8 @@ exec /bin/mv "$@"
 		assert.equal(fs.readFileSync(path.join(home, "second.status"), "utf8").trim(), "7");
 		assert.equal(ok.status, 0, ok.stderr);
 		assert.equal(icon(), "9.9.9");
+		assert.equal(pulse(), "9.9.9");
+		assert.equal(lineIcon(), "9.9.9");
 		assert.ok(fs.existsSync(note), "removed unrelated files");
 		fs.unlinkSync(path.join(dir, "icons/hub.svg"));
 		assert.equal(run().status, 0);

@@ -8,7 +8,7 @@ const ui = require("@opencode/ui");
 // The version is baked in: a plugin cannot read its own manifest, and Rune trusts a folder
 // plugin by the hash of its files. scripts/version-check.js keeps this, plugin.toml and
 // package.json in step.
-const VERSION = "0.9.1";
+const VERSION = "0.9.2";
 const PKG_NAME = "opencode-rune-hub";
 const PKG_PAGE = "https://www.npmjs.com/package/" + PKG_NAME;
 const PKG_LATEST = "https://registry.npmjs.org/" + PKG_NAME + "/latest";
@@ -175,6 +175,35 @@ const STR = {
 		"verb.tool": "Tool",
 		"verb.tools": "Tools",
 		"recent.unit": "turns",
+		"row.workspace": "Workspace chip",
+		"row.workspaceDesc": "Show the current folder in the bar; click it for a searchable list of this project's folders.",
+		"ws.label": "Workspaces",
+		"ws.subtitle": "Main repo is the root. Pick a node to open a session.",
+		"ws.search": "Filter by name or path…",
+		"ws.section": "Workspace graph",
+		"ws.matches": "Matching nodes",
+		"ws.current": "Current workspace",
+		"ws.root": "Main repo",
+		"ws.open": "Open session",
+		"ws.confirmTitle": "Open session?",
+		"ws.confirmBody": "Open a session in this folder?",
+		"ws.confirmYes": "Open",
+		"ws.confirmCancel": "Cancel",
+		"ws.delete": "Delete folder",
+		"ws.deleteTitle": "Delete this folder?",
+		"ws.deleteBody": "This permanently deletes the worktree directory. Continue?",
+		"ws.deleteYes": "Delete",
+		"ws.deleteFailed": "Could not delete folder",
+		"ws.deleted": "Folder deleted",
+		"ws.copy": "Copy path",
+		"ws.copied": "Path copied",
+		"ws.reveal": "Open containing folder",
+		"ws.newDraft": "New session here",
+		"ws.openTab": "Open its tab",
+		"ws.empty": "No folder matches this filter.",
+		"ws.clear": "Clear filter",
+		"ws.close": "Close",
+		"ws.hint": "↑↓ move · ↵ open · esc close",
 	},
 	zh: {
 		"status.idle": "空闲",
@@ -319,6 +348,35 @@ const STR = {
 		"verb.tool": "工具",
 		"verb.tools": "工具",
 		"recent.unit": "轮",
+		"row.workspace": "工作区入口",
+		"row.workspaceDesc": "在底栏显示当前目录，点击打开当前项目的目录列表。",
+		"ws.label": "工作区",
+		"ws.subtitle": "以主仓库为根，选择一个节点打开会话。",
+		"ws.search": "按名称或路径筛选…",
+		"ws.section": "工作区节点图",
+		"ws.matches": "匹配节点",
+		"ws.current": "当前工作区",
+		"ws.root": "主仓库",
+		"ws.open": "打开会话",
+		"ws.confirmTitle": "是否打开会话？",
+		"ws.confirmBody": "是否在此目录打开会话？",
+		"ws.confirmYes": "打开",
+		"ws.confirmCancel": "取消",
+		"ws.delete": "删除目录",
+		"ws.deleteTitle": "删除此目录？",
+		"ws.deleteBody": "这会永久删除该工作树目录，继续吗？",
+		"ws.deleteYes": "删除",
+		"ws.deleteFailed": "删除目录失败",
+		"ws.deleted": "目录已删除",
+		"ws.copy": "复制路径",
+		"ws.copied": "已复制路径",
+		"ws.reveal": "打开所在文件夹",
+		"ws.newDraft": "在此新建会话",
+		"ws.openTab": "打开已有标签",
+		"ws.empty": "没有符合筛选条件的目录。",
+		"ws.clear": "清除筛选",
+		"ws.close": "关闭",
+		"ws.hint": "↑↓ 选择 · ↵ 打开 · esc 关闭",
 	},
 };
 
@@ -328,6 +386,7 @@ const DEFAULTS = {
 	showAgents: true,
 	showTurns: true,
 	showHamster: true,
+	showWorkspace: true,
 	fontMono: false,
 	fontScale: 1,
 	warnAt: 70,
@@ -374,6 +433,8 @@ module.exports = plugin.defineWindow((ctx) => {
 	const http = service("Http");
 	const toast = service("Toast");
 	const images = service("Images");
+	const tabs = service("Tabs");
+	const composer = service("Composer");
 
 	let defaultLang = "en";
 	try {
@@ -580,7 +641,13 @@ complete() {
   grep -Fxq 'const VERSION = "${version}";' "$1/init.js" &&
   grep -Fxq 'id = "opencode-hub"' "$1/plugin.toml" &&
   grep -Fxq 'version = "${version}"' "$1/plugin.toml" &&
-  [ -s "$1/icons/hub.svg" ]
+  [ -s "$1/icons/hub.svg" ] &&
+  [ -s "$1/icons/workspace-pulse.svg" ] &&
+  [ -s "$1/icons/line-md-home.svg" ] &&
+  [ -s "$1/icons/line-md-check.svg" ] &&
+  [ -s "$1/icons/line-md-clipboard.svg" ] &&
+  [ -s "$1/icons/line-md-folder.svg" ] &&
+  [ -s "$1/icons/line-md-close.svg" ]
 }
 if complete "$dir"; then echo already; exit 0; fi
 fetch_package() {
@@ -590,7 +657,7 @@ fetch_package "${PKG_TARBALL}${version}.tgz" || fetch_package "${PKG_TARBALL_ALT
 openssl dgst -sha512 -binary "$tmp/pkg.tgz" > "$tmp/hash"
 got=$(openssl base64 -A -in "$tmp/hash")
 [ "$got" = "${integrity.slice(7)}" ] || { echo 'checksum mismatch' >&2; exit 6; }
-tar -xzf "$tmp/pkg.tgz" -C "$tmp" package/init.js package/plugin.toml package/icons/hub.svg
+tar -xzf "$tmp/pkg.tgz" -C "$tmp" package/init.js package/plugin.toml package/icons/hub.svg package/icons/workspace-pulse.svg package/icons/line-md-home.svg package/icons/line-md-check.svg package/icons/line-md-clipboard.svg package/icons/line-md-folder.svg package/icons/line-md-close.svg
 src="$tmp/package"
 complete "$src" || { echo 'invalid plugin package' >&2; exit 4; }
 if command -v node >/dev/null 2>&1; then node --check "$src/init.js"; fi
@@ -937,6 +1004,606 @@ echo "updated $dir"`;
 		return head + "…/" + tail;
 	}
 
+	function baseName(path) {
+		const p = String(path || "");
+		const slash = p.lastIndexOf("/");
+		return slash >= 0 ? p.slice(slash + 1) : p;
+	}
+
+	// The host exposes no project or worktree list, so the folders a window knows are the ones
+	// its sessions and open tabs name. A worktree with neither stays invisible here, and a
+	// project is only the id its sessions carry: nothing official resolves it to a name.
+	const FOLDER_LIMIT = 30;
+	const WS_AVATARS = [
+		"avatar-orange", "avatar-yellow", "avatar-cyan", "avatar-green",
+		"avatar-red", "avatar-pink", "avatar-blue", "avatar-purple",
+	];
+
+	function knownFolders(serverId, directory, projectId) {
+		const map = new Map();
+		function add(server, dir, project) {
+			if (!dir) return null;
+			const key = String(server || "") + "\u0000" + dir;
+			let row = map.get(key);
+			if (!row) {
+				row = { server: String(server || ""), directory: String(dir), projectId: project || null, updated: 0, tabId: null, current: false };
+				map.set(key, row);
+			}
+			if (!row.projectId && project) row.projectId = project;
+			return row;
+		}
+		let all = [];
+		try {
+			all = sessions.List({ server: "*" }) || [];
+		} catch (_) {}
+		for (const s of all) {
+			const row = add(s.serverId, s.directory, s.projectId);
+			if (!row) continue;
+			const updated = Number(s.updated) || 0;
+			if (updated > row.updated) row.updated = updated;
+		}
+		let open = [];
+		try {
+			open = (tabs && tabs.List()) || [];
+		} catch (_) {}
+		for (const tab of open) {
+			const row = add(tab.server, tab.directory, null);
+			if (row && !row.tabId) row.tabId = tab.id || null;
+		}
+		const here = add(serverId, directory, projectId);
+		if (here) here.current = true;
+		return Array.from(map.values());
+	}
+
+	function copyPath(path) {
+		try {
+			system.CopyText(String(path || ""));
+		} catch (_) {
+			return;
+		}
+		if (toast) {
+			try {
+				toast.Show({ title: t("ws.copied"), description: String(path || "") });
+			} catch (_) {}
+		}
+	}
+
+	function composerDirectory() {
+		try {
+			return String((composer && composer.Directory()) || "");
+		} catch (_) {
+			return "";
+		}
+	}
+
+	// A stored projectId can be stale after a repo moves or forks, so it is not an identity.
+	// Every same-server folder is a candidate; the location resolver below keeps only those
+	// whose canonical checkout is the current one.
+	function workspaceRows(serverId, directory) {
+		const rows = knownFolders(serverId, directory, null).filter((row) => !serverId || row.server === serverId);
+		return rows.sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || b.updated - a.updated);
+	}
+
+	let wsOpen = null;
+	let wsDialogRef = null;
+	let wsFilter = "";
+	let wsSearch = null;
+	let wsAllowed = new Set();
+	let wsMissing = new Set();
+	let wsCanonical = "";
+	let wsProjectId = "";
+	let wsCheckSeq = 0;
+	try {
+		if (typeof ctx.CreateEditor === "function") {
+			wsSearch = ctx.CreateEditor("");
+			wsSearch.Changed.Connect((text) => {
+				wsFilter = String(text || "");
+				if (wsOpen) {
+					try { wsDialogRef?.Refresh?.(); } catch (_) {}
+				}
+			});
+		}
+	} catch (_) {
+		wsSearch = null;
+	}
+
+	function closeWorkspaces() {
+		wsOpen = null;
+		wsCheckSeq++;
+		try {
+			if (dialogs) dialogs.Close();
+		} catch (_) {}
+	}
+
+	function wsKey(row) {
+		return row.server + "\u0000" + row.directory;
+	}
+
+	function wsName(row) {
+		return baseName(row.directory) || row.directory || "/";
+	}
+
+	function wsTone(name) {
+		let hash = 0;
+		for (const ch of String(name || "")) hash = (Math.imul(hash, 31) + ch.charCodeAt(0)) >>> 0;
+		return WS_AVATARS[hash % WS_AVATARS.length];
+	}
+
+	function wsGlyph(name) {
+		const chars = Array.from(String(name || "").replace(/^\.+/, ""));
+		return (chars[0] || "?").toUpperCase();
+	}
+
+	function wsNormalizedDir(path) {
+		const value = String(path || "");
+		return value.length > 1 ? value.replace(/\/+$/, "") : value;
+	}
+
+	function wsSamePath(a, b) {
+		return !!a && !!b && wsNormalizedDir(a) === wsNormalizedDir(b);
+	}
+
+	function wsIsRoot(row) {
+		return !!wsCanonical && wsSamePath(row.directory, wsCanonical);
+	}
+
+	// Same-server session/tab folders plus the canonical checkout reported by the location
+	// resolver. The latter is always drawn first as the graph's root, even with no session.
+	function wsCandidates(state) {
+		const rows = workspaceRows(state.serverId, state.directory);
+		if (wsCanonical && !rows.some((row) => wsSamePath(row.directory, wsCanonical))) {
+			rows.push({ server: state.serverId, directory: wsCanonical, updated: 0, tabId: null, current: wsSamePath(wsCanonical, state.directory) });
+		}
+		return rows.sort((a, b) => (Number(wsIsRoot(b)) - Number(wsIsRoot(a))) || (Number(b.current) - Number(a.current)) || ((b.updated || 0) - (a.updated || 0)));
+	}
+
+	function wsCount(shown, total) {
+		if (lang() === "zh") return shown === total ? shown + " 个工作区" : shown + " / " + total + " 个工作区";
+		const noun = total === 1 ? "workspace" : "workspaces";
+		return shown === total ? shown + " " + noun : shown + " of " + total + " " + noun;
+	}
+
+	function wsMatches(row, query) {
+		if (!query) return true;
+		const hay = (wsName(row) + " " + row.directory + " " + row.server).toLowerCase();
+		return query.split(/\s+/).every((part) => hay.includes(part));
+	}
+
+	function wsAct(run) {
+		return () => {
+			closeWorkspaces();
+			later(run);
+		};
+	}
+
+	function wsStartDraft(row) {
+		try {
+			layout.OpenDraft({ serverKey: row.server || undefined, directory: row.directory });
+		} catch (_) {}
+	}
+
+	let wsOpening = false;
+	let wsDeleting = false;
+
+	function wsOpenRow(row) {
+		closeWorkspaces();
+		if (row.tabId) {
+			later(() => {
+				try { tabs.Focus(row.tabId); } catch (_) {}
+			});
+		} else {
+			later(() => wsStartDraft(row));
+		}
+	}
+
+	// A node is a whole-workspace choice: ask before the graph closes and the session opens.
+	function wsConfirmOpen(row) {
+		if (wsOpening) return;
+		const ask = dialogs && dialogs.ConfirmAsync;
+		if (typeof ask !== "function") {
+			wsOpenRow(row);
+			return;
+		}
+		wsOpening = true;
+		const seq = wsCheckSeq;
+		let pending;
+		try {
+			pending = ask.call(dialogs, {
+				title: t("ws.confirmTitle"),
+				body: row.directory + "\n" + t("ws.confirmBody"),
+				confirmLabel: t("ws.confirmYes"),
+				cancelLabel: t("ws.confirmCancel"),
+			});
+		} catch (_) {
+			wsOpening = false;
+			wsOpenRow(row);
+			return;
+		}
+		Promise.resolve(pending).then((ok) => {
+			wsOpening = false;
+			if (!ok || seq !== wsCheckSeq || !wsOpen) return;
+			wsOpenRow(row);
+		}, () => { wsOpening = false; });
+	}
+
+	// The row is clickable, so its small action buttons sit inside it. A bubbled press names
+	// the button it came from; only a press from the row itself asks to open the workspace.
+	function wsPrimary(row) {
+		const rowKey = "hub-ws-row-" + wsKey(row);
+		return (event) => {
+			const from = event && event.key;
+			if (from && from !== rowKey) return;
+			wsConfirmOpen(row);
+		};
+	}
+
+	function wsDeleteRow(row) {
+		if (wsDeleting || wsIsRoot(row)) return;
+		const ask = dialogs && dialogs.ConfirmAsync;
+		if (typeof ask !== "function") return;
+		wsDeleting = true;
+		const seq = wsCheckSeq;
+		let pending;
+		try {
+			pending = ask.call(dialogs, {
+				title: t("ws.deleteTitle"),
+				body: row.directory + "\n" + t("ws.deleteBody"),
+				confirmLabel: t("ws.deleteYes"),
+				cancelLabel: t("ws.confirmCancel"),
+				destructive: true,
+			});
+		} catch (_) {
+			wsDeleting = false;
+			return;
+		}
+		Promise.resolve(pending).then((ok) => {
+			wsDeleting = false;
+			if (!ok || seq !== wsCheckSeq || !wsOpen) return;
+			wsDeleteNow(row);
+		}, () => { wsDeleting = false; });
+	}
+
+	function wsDeleteNow(row) {
+		const state = wsOpen;
+		if (!state || !wsProjectId) return;
+		const key = wsKey(row);
+		task.spawn(async () => {
+			let res = null;
+			try {
+				res = await server.RequestAsync("DELETE", "/api/worktree", { projectID: wsProjectId, directory: row.directory, force: true }, state.serverId ? { server: state.serverId } : undefined);
+			} catch (_) {}
+			if (!res || !res.ok) {
+				try { toast.Show({ title: t("ws.deleteFailed"), description: String((res && (res.error || res.text)) || "") }); } catch (_) {}
+				return;
+			}
+			wsAllowed.delete(key);
+			wsMissing.add(key);
+			try { wsDialogRef?.Refresh?.(); } catch (_) {}
+			try { toast.Show({ title: t("ws.deleted"), description: row.directory }); } catch (_) {}
+		});
+	}
+
+	function workspaceRow(row) {
+		const id = wsKey(row);
+		const name = wsName(row);
+		const root = wsIsRoot(row);
+		return ui.option(
+			{
+				key: "hub-ws-row-" + id,
+				w: "full",
+				direction: "row",
+				gap: 10,
+				align: "center",
+				px: 12,
+				py: 9,
+				radius: 10,
+				selected: row.current,
+				fill: root ? "surface-1" : undefined,
+				border: root ? "border-strong" : "border-weak",
+				hover: "surface-hover",
+				press: "surface-press",
+				hoverGroup: true,
+				focusable: true,
+				cursor: "pointer",
+				label: name + " — " + row.directory + (root ? " — " + t("ws.root") : "") + (row.current ? " — " + t("ws.current") : ""),
+				help: t("ws.open"),
+				onPress: wsPrimary(row),
+			},
+			[
+				ui.box({
+					key: "hub-ws-avatar-" + id,
+					w: 30,
+					h: 30,
+					radius: 7,
+					center: true,
+					shrink: false,
+					fill: wsTone(name),
+					border: "avatar-ring",
+				}, [
+					txt(wsGlyph(name), { size: 13, weight: "semibold", color: "avatar-text", noWrap: true }),
+				]),
+				ui.col({ key: "hub-ws-text-" + id, grow: 1, shrink: true, minW: 0, gap: 2 }, [
+					ui.row({ key: "hub-ws-title-" + id, w: "full", gap: 6, align: "center", minW: 0 }, [
+						txt(name, {
+							size: 13,
+							weight: "semibold",
+							color: "text-strong",
+							noWrap: true,
+							truncate: true,
+							shrink: true,
+							minW: 0,
+								grow: 1,
+							}),
+						]),
+					txt(middlePath(row.directory, 72), {
+						size: TYPE.meta,
+						mono: true,
+						color: "text-weaker",
+						noWrap: true,
+						truncate: true,
+						minW: 0,
+						help: row.directory,
+					}),
+				]),
+				ui.row({ key: "hub-ws-actions-" + id, gap: 4, align: "center", shrink: false }, [
+					root
+						? ui.iconButton({ key: "hub-ws-root-" + id, icon: "line-md-home", label: t("ws.root"), help: t("ws.root"), variant: "ghost", size: "small", color: "icon-weak", shrink: false })
+						: null,
+					row.current
+						? ui.iconButton({ key: "hub-ws-here-" + id, icon: "line-md-check", label: t("ws.current"), help: t("ws.current"), variant: "ghost", size: "small", color: "icon-weak", shrink: false })
+						: null,
+					ui.iconButton({ key: "hub-ws-copy-" + id, icon: "line-md-clipboard", label: t("ws.copy"), help: t("ws.copy"), variant: "ghost", size: "small", color: "icon-weak", shrink: false, onPress: wsAct(() => copyPath(row.directory)) }),
+					ui.iconButton({ key: "hub-ws-reveal-" + id, icon: "line-md-folder", label: t("ws.reveal"), help: t("ws.reveal"), variant: "ghost", size: "small", color: "icon-weak", shrink: false, onPress: wsAct(() => { try { system.Reveal(row.directory); } catch (_) {} }) }),
+					!root ? ui.iconButton({ key: "hub-ws-delete-" + id, icon: "line-md-close", label: t("ws.delete"), help: t("ws.delete"), variant: "ghost", size: "small", color: "status-danger", shrink: false, onPress: () => wsDeleteRow(row) }) : null,
+				]),
+			],
+		);
+	}
+
+	// A file-tree branch: the main checkout is the section root and its worktrees share one
+	// left rail, each with a short stub into an indented node. The rail turns accent when
+	// the active checkout is a worktree. The final child ends its line at the stub instead of
+	// continuing below the last node.
+	function workspaceBranch(row, i, last, line) {
+		const stub = ui.box({ key: "hub-ws-branch-stub-" + i, w: 14, h: 1, fill: line, shrink: false });
+		const gutter = last
+			? ui.col({ key: "hub-ws-branch-gutter-" + i, w: 18, h: "full", shrink: false, align: "start", gap: 0 }, [
+				ui.frame({ key: "hub-ws-branch-line-" + i, w: 18, h: "50%", border: line, borderWidth: 1, borderSides: [0, 0, 0, 1] }, []),
+				stub,
+			])
+			: ui.frame({ key: "hub-ws-branch-gutter-" + i, w: 18, h: "full", direction: "row", align: "center", border: line, borderWidth: 1, borderSides: [0, 0, 0, 1] }, [stub]);
+		return ui.row({ key: "hub-ws-branch-" + i, w: "full", gap: 0, align: "stretch", py: 7, shrink: true }, [
+			gutter,
+			ui.box({ key: "hub-ws-branch-node-" + i, grow: 1, minW: 0, shrink: true }, [workspaceRow(row)]),
+		]);
+	}
+
+	function workspaceTree(rows) {
+		const root = rows.find(wsIsRoot);
+		if (!root) return rows.map(workspaceRow);
+		const kids = rows.filter((row) => row !== root);
+		if (!kids.length) return [workspaceRow(root)];
+		const active = kids.some((row) => row.current);
+		const line = active ? "accent" : "border-strong";
+		return [
+			workspaceRow(root),
+			ui.col({ key: "hub-ws-tree", w: "full", gap: 0, shrink: true }, kids.map((row, i) => workspaceBranch(row, i, i === kids.length - 1, line))),
+		];
+	}
+
+	// Ask the host's own location resolver, the same check OpenDraft will make, instead of
+	// trusting a session's stored projectId. It proves the directory is still there and names
+	// the canonical checkout: worktrees share it, another repo with the same name does not.
+	function wsLocation(directory, serverId) {
+		try {
+			const path = "/api/location?location%5Bdirectory%5D=" + encodeURIComponent(directory);
+			return Promise.resolve(server.RequestAsync("GET", path, undefined, serverId ? { server: serverId } : undefined));
+		} catch (_) {
+			return Promise.resolve(null);
+		}
+	}
+
+	function wsCheckFolders(seq) {
+		const state = wsOpen;
+		if (!state) return;
+		task.spawn(async () => {
+			let here = null;
+			try { here = await wsLocation(state.directory, state.serverId); } catch (_) {}
+			if (seq !== wsCheckSeq) return;
+			const canonical = here && here.ok && here.json && here.json.project ? String(here.json.project.canonical || "") : "";
+			wsCanonical = canonical;
+			wsProjectId = here && here.ok && here.json && here.json.project ? String(here.json.project.id || "") : "";
+			const rows = wsCandidates(state).filter((row) => !row.current);
+			let left = rows.length;
+			if (!left) return;
+			for (const row of rows) {
+				const key = wsKey(row);
+				task.spawn(async () => {
+					let res = null;
+					try { res = await wsLocation(row.directory, row.server || state.serverId); } catch (_) {}
+					if (seq !== wsCheckSeq) return;
+					left--;
+					if (res && res.ok) {
+						const project = res.json && res.json.project;
+						if (canonical && project && String(project.canonical || "") === canonical) wsAllowed.add(key);
+					} else if (res && res.status === 404) {
+						wsMissing.add(key);
+					}
+					if (left === 0) {
+						try { wsDialogRef?.Refresh?.(); } catch (_) {}
+					}
+				});
+			}
+		});
+	}
+
+	function wsHiddenText(n) {
+		if (lang() === "zh") return "已隐藏 " + n + " 个不存在的目录";
+		return n + (n === 1 ? " missing folder hidden" : " missing folders hidden");
+	}
+
+	function renderWorkspaces() {
+		const state = wsOpen;
+		if (!state) return null;
+		const candidates = wsCandidates(state);
+		const all = candidates.filter((row) => row.current || wsAllowed.has(wsKey(row)));
+		const hidden = candidates.filter((row) => wsMissing.has(wsKey(row))).length;
+		const query = wsFilter.trim().toLowerCase();
+		const matched = query ? all.filter((row) => wsMatches(row, query)) : all;
+		const shown = matched.slice(0, FOLDER_LIMIT);
+		const list = shown.length
+			? ui.listbox({
+					key: "hub-ws-list",
+					w: "full",
+					gap: 10,
+					grow: 1,
+					shrink: true,
+					minH: 0,
+					scrollY: true,
+					clip: true,
+					focusGroup: true,
+					label: t("ws.label"),
+					}, workspaceTree(shown))
+			: ui.col({
+					key: "hub-ws-empty",
+					w: "full",
+					grow: 1,
+					minH: 0,
+					align: "center",
+					justify: "center",
+					gap: 8,
+					px: 16,
+				}, [
+					ui.icon("magnifying-glass", { size: 22, color: "icon-weaker" }),
+					txt(t("ws.empty"), { size: TYPE.body, color: "text-muted" }),
+					wsSearch
+						? ui.button({
+								key: "hub-ws-clear",
+								text: t("ws.clear"),
+								variant: "ghost",
+								size: "small",
+								onPress: () => {
+									try {
+										wsSearch.SetText("");
+										wsSearch.Focus();
+									} catch (_) {}
+								},
+							})
+						: null,
+				]);
+		return ui.frame({ key: "hub-ws-frame", w: "full", h: "full", minH: 0, focusReturn: "hub-bar-ws" }, [
+			ui.dialogHeader({
+				key: "hub-ws-header",
+				title: t("ws.label"),
+				description: t("ws.subtitle"),
+				closeLabel: t("ws.close"),
+				wrapTitle: false,
+				shrink: false,
+			}),
+			ui.divider({ key: "hub-ws-header-rule", shrink: false }),
+			ui.col({ key: "hub-ws-body", w: "full", grow: 1, minH: 0, gap: 10, px: 16, pt: 12, pb: 12 }, [
+				wsSearch
+					? ui.field({
+							key: "hub-ws-search",
+							w: "full",
+							editor: wsSearch,
+							icon: "magnifying-glass",
+							placeholder: t("ws.search"),
+							clearable: wsFilter.length > 0,
+							focusDown: shown.length ? "hub-ws-list" : undefined,
+							shrink: false,
+							onSubmit: (event) => {
+								const text = String((event && event.text) || query).trim().toLowerCase();
+								const first = (text ? all.filter((row) => wsMatches(row, text)) : all)[0];
+								if (first) wsPrimary(first)();
+							},
+						})
+					: null,
+				section(query ? t("ws.matches") : t("ws.section"), txt(wsCount(shown.length, all.length), {
+					size: TYPE.meta,
+					mono: true,
+					tabular: true,
+					color: "text-muted",
+					noWrap: true,
+				})),
+				list,
+				matched.length > shown.length
+					? txt(moreText(matched.length - shown.length), { size: TYPE.meta, color: "text-muted", noWrap: true })
+					: null,
+				hidden > 0 ? txt(wsHiddenText(hidden), { size: TYPE.meta, color: "text-faint", noWrap: true }) : null,
+			]),
+			ui.divider({ key: "hub-ws-footer-rule", shrink: false }),
+			ui.row({
+				key: "hub-ws-footer",
+				w: "full",
+				px: 16,
+				py: 10,
+				gap: 8,
+				align: "center",
+				justify: "start",
+				shrink: false,
+			}, [
+				txt(t("ws.hint"), { size: TYPE.meta, color: "text-faint", noWrap: true, truncate: true, minW: 0, shrink: true }),
+			]),
+		]);
+	}
+
+	function openFolders(s, dir) {
+		if (!dialogs || !wsDialogRef) {
+			copyPath(dir);
+			return;
+		}
+		wsFilter = "";
+		if (wsSearch) {
+			try { wsSearch.SetText(""); } catch (_) {}
+		}
+		wsAllowed = new Set();
+		wsMissing = new Set();
+		wsCanonical = "";
+		wsProjectId = "";
+		wsDeleting = false;
+		wsOpen = { serverId: s.serverId, directory: dir };
+		const seq = ++wsCheckSeq;
+		try {
+			dialogs.Open("hub-workspaces");
+			wsDialogRef.Refresh?.();
+			wsCheckFolders(seq);
+			setTimeout(() => {
+				if (!wsOpen) return;
+				try { wsSearch?.Focus(); } catch (_) {}
+			}, 0);
+		} catch (_) {
+			wsOpen = null;
+			copyPath(dir);
+		}
+	}
+
+	function workspaceChip(s, dir) {
+		return ui.row(
+			{ key: "hub-bar-ws", gap: 4, align: "center", px: 5, py: 1, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openFolders(s, dir) },
+			[
+				ui.box({ key: "hub-ws-iconbox", w: 16, h: 16, center: true, shrink: false, loop: anim("blink:3:0.55") }, [
+					ui.icon("workspace-pulse", { key: "hub-ws-icon", size: 14, color: "icon-base" }),
+				]),
+				txt(baseName(dir) || dir, {
+					size: 10,
+					mono: true,
+					color: "text-muted",
+					noWrap: true,
+					truncate: true,
+					maxW: 150,
+					shrink: true,
+					minW: 0,
+					lineHeight: 14,
+					help: dir,
+				}),
+				ui.box({ key: "hub-ws-chevronbox", w: 14, h: 16, center: true, shrink: false }, [
+					ui.icon("chevron-down", { key: "hub-ws-chevron", size: 10, color: "icon-weak" }),
+				]),
+			],
+		);
+	}
+
 	const rateCache = new Map();
 	const RATE_TTL = 60000;
 
@@ -1277,6 +1944,13 @@ echo "updated $dir"`;
 				],
 			),
 			divider("hub-div-status"),
+		];
+		const folder = conf().showWorkspace ? s.directory || composerDirectory() : "";
+		if (folder) {
+			parts.push(workspaceChip(s, folder));
+			parts.push(divider("hub-div-ws"));
+		}
+		parts.push(
 			txt(model.name, {
 				size: 10,
 				mono: true,
@@ -1294,7 +1968,7 @@ echo "updated $dir"`;
 				color: color,
 				w: 30,
 			}),
-		];
+		);
 		if (pct !== null) parts.push(segmentBar(pct, color, 10, 5));
 		parts.push(divider("hub-div-context"));
 		const rate = rateOf(s);
@@ -3547,6 +4221,7 @@ echo "updated $dir"`;
 			ui.settingsList({ title: t("sec.surfaces") }, [
 				langRow(),
 				switchRow("showBar", t("row.bar"), t("row.barDesc")),
+				switchRow("showWorkspace", t("row.workspace"), t("row.workspaceDesc")),
 				switchRow("showPanel", t("row.panel"), t("row.panelDesc")),
 			]),
 			ui.settingsList({ title: t("sec.font") }, [
@@ -3631,6 +4306,7 @@ echo "updated $dir"`;
 			{ id: "hub.fontMono", title: "Monospace", keywords: "hub font mono 等宽" },
 			{ id: "hub.fontScale", title: "Text size", keywords: "hub font size 字号" },
 			{ id: "hub.showBar", title: "Bottom bar", keywords: "hub bar hud" },
+			{ id: "hub.showWorkspace", title: "Workspace chip", keywords: "hub workspace folder path 工作区 目录" },
 			{ id: "hub.showPanel", title: "Auto-open panel", keywords: "hub panel open" },
 			{ id: "hub.showAgents", title: "Agents", keywords: "hub agents" },
 			{ id: "hub.showTurns", title: "Turns directory", keywords: "hub turns recent jump" },
@@ -3693,6 +4369,21 @@ echo "updated $dir"`;
 		});
 	} catch (err) {
 		console.error("[hub] changes dialog unavailable", err);
+	}
+
+	try {
+		wsDialogRef = ctx.AddDialog({
+			id: "hub-workspaces",
+			title: t("ws.label"),
+			size: "large",
+			onDismiss: () => {
+				wsOpen = null;
+				wsCheckSeq++;
+			},
+			render: () => renderWorkspaces(),
+		});
+	} catch (err) {
+		console.error("[hub] workspaces dialog unavailable", err);
 	}
 
 	function refresh() {

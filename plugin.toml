@@ -1,9 +1,9 @@
 id = "opencode-hub"
 name = "OpenCode Hub"
-version = "0.9.1"
-contract = "1.15"
-capabilities = ["network", "process"]
-description = "The routed session at a glance: status, model, context, cost, agents, changes, todos, turn receipts and a live turn trace — bar, panel, footer and title chip. Official 1.15 APIs only."
+version = "0.9.2"
+contract = "1.20"
+capabilities = ["server-write", "network", "process", "power"]
+description = "The routed session at a glance: status, model, context, cost, agents, changes, todos, turn receipts and a live turn trace — bar, panel, footer and title chip. Official 1.20 APIs only."
 
 [[stores]]
 name = "ui"

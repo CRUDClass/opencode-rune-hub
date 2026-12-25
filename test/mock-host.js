@@ -39,6 +39,7 @@ const ui = new Proxy(
 		get(_target, key) {
 			if (key === "text") return (value, props) => ({ kind: "text", value: String(value == null ? "" : value), props: props || {} });
 			if (key === "spacer") return () => ({ kind: "spacer", props: {}, children: [] });
+			if (key === "icon") return (name, props) => ({ kind: "icon", name: String(name), props: props || {}, children: [] });
 			return builder(String(key));
 		},
 	},
@@ -99,6 +100,7 @@ const session = {
 	serverId: "local",
 	title: "Mock session",
 	directory: "/tmp/project",
+	projectId: "proj_cloud",
 	status: "busy",
 	busy: true,
 	updated: now - 1000,
@@ -115,6 +117,26 @@ const idleSession = Object.assign({}, session, { id: "ses_idle", title: "Idle se
 const errorSession = Object.assign({}, session, { id: "ses_error", title: "Error session", busy: false, status: "error", updated: now - 7000 });
 const waitSession = Object.assign({}, session, { id: "ses_wait", title: "Wait session", busy: true, status: "waiting-permission", updated: now - 3000 });
 const stormSession = Object.assign({}, session, { id: "ses_storm", title: "Storm session", updated: now - 200 });
+// Two worktrees of one project, and a folder that belongs to none. The host has no project or
+// worktree list, so these are only visible through the directories their sessions carry.
+const worktreeRoot = "/Users/me/.local/share/opencode/worktree/0656d9";
+const worktreeA = Object.assign({}, session, { id: "ses_wt_a", title: "Worktree A", directory: worktreeRoot + "/agentscope-merge-web", projectId: "proj_cloud", busy: false, status: "idle", updated: now - 2000 });
+const worktreeB = Object.assign({}, session, { id: "ses_wt_b", title: "Worktree B", directory: worktreeRoot + "/chassis-control", projectId: "proj_cloud", busy: false, status: "idle", updated: now - 9000 });
+const goneWorktree = worktreeRoot + "/open-platform";
+const goneSession = Object.assign({}, session, { id: "ses_wt_gone", title: "Gone worktree", directory: goneWorktree, projectId: "proj_cloud", busy: false, status: "idle", updated: now - 4000 });
+const looseSession = Object.assign({}, session, { id: "ses_loose", title: "Loose", directory: "/tmp/loose", projectId: null, busy: false, status: "idle", updated: now - 12000 });
+// A different repository that still carries the old shared projectId. A fresh /api/location
+// resolves it to its own canonical folder, so it must not enter this project's picker.
+const otherRepo = "/tmp/other-repo/cloud-server";
+const otherRepoSession = Object.assign({}, session, { id: "ses_other_repo", title: "Other cloud-server", directory: otherRepo, projectId: "proj_cloud", busy: false, status: "idle", updated: now - 8000 });
+const tabFixtures = [{ id: "tab_1", kind: "session", title: "Mock session", server: "local", directory: "/tmp/project", sessionId: "ses_1", active: true }];
+const workspaceLocations = new Map([
+	["/tmp/project", { id: "proj_current", canonical: "/tmp/project" }],
+	[worktreeRoot + "/agentscope-merge-web", { id: "proj_current", canonical: "/tmp/project" }],
+	[worktreeRoot + "/chassis-control", { id: "proj_current", canonical: "/tmp/project" }],
+	["/tmp/loose", { id: "proj_loose", canonical: "/tmp/loose" }],
+	[otherRepo, { id: "proj_other", canonical: otherRepo }],
+]);
 
 const workflowRows = [
 	{
@@ -229,8 +251,10 @@ const diffDoc = {
 	Close() { this.closed = true; },
 };
 
-const calls = { panes: [], slots: [], dialogs: [], commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, refreshLog: [], prefsGets: 0, userFetches: 0, runs: [], surfaces: [], uploads: [], releases: [] };
+const calls = { panes: [], slots: [], dialogs: [], dialogSpecs: {}, dialogCloses: 0, commands: [], notifications: [], chimes: [], locks: 0, released: 0, copied: [], scrolled: [], toasts: [], refreshes: 0, refreshLog: [], prefsGets: 0, userFetches: 0, runs: [], surfaces: [], uploads: [], releases: [], drafts: [], projects: [], tabFocus: [], revealed: [], editor: null, editorFocus: 0, locationChecks: [], confirms: [], worktreeDeletes: [] };
 let routed = session;
+let confirmResult = true;
+let composerDir = "";
 let failUser = false;
 let panelState = "closed";
 let allowSurface = true;
@@ -252,8 +276,14 @@ const services = {
 		RoutedChanged: signal(),
 		Routed: () => routed,
 		Get: (id) => ({ ses_kid: child, ses_idle: idleSession, ses_error: errorSession, ses_wait: waitSession, ses_storm: stormSession, ses_many: manySession }[id] || session),
-		List: () => [session, child],
+		List: () => [session, child, worktreeA, worktreeB, goneSession, looseSession, otherRepoSession],
 	},
+	Tabs: {
+		List: () => tabFixtures,
+		Focus: (id) => calls.tabFocus.push(id),
+	},
+	Servers: { Current: () => "local" },
+	Composer: { Directory: () => composerDir },
 	Models: { Get: () => ({ modelName: "deepseek-v4", contextLimit: 100_000 }) },
 	Timeline: {
 		Changed: signal(),
@@ -266,9 +296,23 @@ const services = {
 		OpenPanel: (...a) => calls.panes.push(a),
 		PanelState: () => panelState,
 		OpenSettings: (...a) => calls.panes.push(a),
+		OpenDraft: (...a) => calls.drafts.push(a),
+		OpenProject: (...a) => calls.projects.push(a),
 	},
 	Server: {
-		RequestAsync: async (method, url) => {
+		RequestAsync: async (method, url, body) => {
+			if (method === "DELETE" && url === "/api/worktree") {
+				calls.worktreeDeletes.push(body);
+				return { ok: true, status: 204 };
+			}
+			if (url.startsWith("/api/location?")) {
+				const path = new URLSearchParams(url.split("?")[1] || "").get("location[directory]");
+				calls.locationChecks.push(path);
+				const location = workspaceLocations.get(path);
+				return location
+					? { ok: true, status: 200, json: { directory: path, project: { id: location.id, directory: path, canonical: location.canonical } } }
+					: { ok: false, status: 404 };
+			}
 			if (url.includes("type=assistant")) return { ok: true, json: { data: assistantRows } };
 			if (url.includes("type=user")) {
 				calls.userFetches++;
@@ -342,6 +386,7 @@ const services = {
 	System: {
 		Now: () => clock,
 		CopyText: (v) => calls.copied.push(v),
+		Reveal: (v) => calls.revealed.push(v),
 		OpenExternal: () => {},
 	},
 	I18n: {
@@ -359,7 +404,8 @@ const services = {
 	},
 	Dialog: {
 		Open: (id, data) => calls.dialogs.push({ id, data }),
-		Close: () => {},
+		Close: () => { calls.dialogCloses++; },
+		ConfirmAsync: (opts) => { calls.confirms.push(opts); return Promise.resolve(confirmResult); },
 	},
 	Notifications: { Notify: (spec) => calls.notifications.push(spec) },
 	Audio: { PlayBytesAsync: (bytes, mime) => { calls.chimes.push({ bytes: bytes.length, mime }); return Promise.resolve(true); } },
@@ -381,12 +427,42 @@ function handle(tag) {
 	return { Refresh() { calls.refreshes++; calls.refreshLog.push(tag); }, Withdraw() {} };
 }
 
+// The host owns text editing; the mock keeps the same Editor surface plus its change signal.
+function editorStub(initial) {
+	let text = String(initial || "");
+	let version = 0;
+	const changed = signal();
+	const submitted = signal();
+	const focusChanged = signal();
+	const keyPressed = signal();
+	const editor = {
+		Text: () => text,
+		SetText(value) { text = String(value == null ? "" : value); version++; changed.Fire(text); },
+		Version: () => version,
+		Focus() { calls.editorFocus++; focusChanged.Fire(true); },
+		Blur() { focusChanged.Fire(false); },
+		SelectAll() {},
+		Focused: () => false,
+		Selection: () => ({ start: 0, stop: text.length }),
+		SetSelection() {},
+		Insert(value) { text += String(value == null ? "" : value); version++; changed.Fire(text); },
+		Undo() {}, Redo() {},
+		Changed: changed,
+		Submitted: submitted,
+		FocusChanged: focusChanged,
+		KeyPressed: keyPressed,
+	};
+	calls.editor = editor;
+	return editor;
+}
+
 const ctx = {
 	GetService: (name) => services[name],
+	CreateEditor: (initial) => editorStub(initial),
 	AddSlot: (spec) => { calls.slots.push(spec); return handle(spec.at); },
 	AddPanel: (spec) => { calls.panes.push(spec); return handle("panel:" + spec.id); },
 	AddSettingsPage: (spec) => { calls.settings = spec; return handle("settings"); },
-	AddDialog: (spec) => { calls.dialog = spec; return handle("dialog"); },
+	AddDialog: (spec) => { calls.dialogSpecs[spec.id] = spec; return handle("dialog:" + spec.id); },
 	AddTitlebarItem: (spec) => { calls.title = spec; return handle("title"); },
 	AddComposerPill: (spec) => { calls.pill = spec; return handle("pill"); },
 	AddCommand: (spec) => calls.commands.push(spec),
@@ -465,6 +541,239 @@ async function settle(rounds, stepMs) {
 	check("bar drops vanity counters", !texts(bar).includes("messages") && !texts(bar).includes("hours"), texts(bar));
 	check("bar shows turn timing", texts(bar).includes("this turn"), texts(bar));
 	check("bar draws the status dot", walkFind(bar, (n) => n.kind === "box" && String(n.props?.key || "").indexOf("dot-") === 0 && n.props.fill === "status-success"));
+
+	// The workspace chip opens a large picker for this project's folders: folders whose
+	// sessions carry the routed session's project id, plus the current folder. The host
+	// exposes no project or worktree list, so a worktree with neither a session nor a tab
+	// stays invisible here, and nothing here deletes one.
+	const chip = (() => {
+		let hit = null;
+		walk(bar, (n) => { if (!hit && String(n.props?.key || "") === "hub-bar-ws") hit = n; });
+		return hit;
+	})();
+	check("bar shows the current folder", !!chip && texts(chip).includes("project"), texts(bar));
+	const wsIcon = (() => {
+		let hit = null;
+		walk(chip, (n) => { if (!hit && n.kind === "icon" && n.props?.key === "hub-ws-icon") hit = n; });
+		return hit;
+	})();
+	const wsIconBox = (() => {
+		let hit = null;
+		walk(chip, (n) => { if (!hit && n.props?.key === "hub-ws-iconbox") hit = n; });
+		return hit;
+	})();
+	check("the workspace chip starts with a centered plugin worktree icon", !!wsIcon && wsIcon.name === "workspace-pulse" && chip.children[0] === wsIconBox && wsIconBox.children[0] === wsIcon && wsIconBox.props.w === 16 && wsIconBox.props.h === 16, wsIcon && wsIcon.name);
+	check("the chip icon is driven by the host loop", !!wsIconBox && wsIconBox.props.loop === "blink:3:0.55", wsIconBox && String(wsIconBox.props.loop));
+	const wsSvg = fs.readFileSync(path.join(__dirname, "..", "icons", "workspace-pulse.svg"), "utf8");
+	check("the worktree icon is animated SVG in currentColor", /<animate\b/.test(wsSvg) && /repeatCount="indefinite"/.test(wsSvg) && wsSvg.includes("currentColor"), wsSvg.slice(0, 200));
+	check("the worktree icon is an original 16px graph", /viewBox="0 0 16 16"/.test(wsSvg) && (wsSvg.match(/<circle\b/g) || []).length === 4 && (wsSvg.match(/<path\b/g) || []).length === 1 && !wsSvg.includes("M26.666") && !/#[0-9a-f]{3,8}/i.test(wsSvg), wsSvg.slice(0, 120));
+	check("the worktree icon keeps a still first frame", /values="0.8;1.45;0.8"/.test(wsSvg) && /values="1;0.35;1"/.test(wsSvg));
+	const barOrder = bar.children.map((child) => {
+		if (walkFind(child, (n) => String(n.props?.key || "") === "hub-bar-status")) return "status";
+		if (walkFind(child, (n) => String(n.props?.key || "") === "hub-bar-ws")) return "chip";
+		if (child.kind === "text" && child.value === "deepseek-v4") return "model";
+		return "";
+	}).filter(Boolean);
+	check("the chip sits between the status and the model", barOrder.join() === "status,chip,model", barOrder.join());
+	const wsSpec = calls.dialogSpecs["hub-workspaces"];
+	check("the workspace dialog is registered", !!wsSpec && wsSpec.title === "Workspaces" && typeof wsSpec.render === "function");
+	check("the workspace dialog is a large picker", wsSpec.size === "large");
+	const wsEditor = calls.editor;
+	check("the workspace dialog owns its search editor", !!wsEditor && typeof wsEditor.SetText === "function");
+	const focusBefore = calls.editorFocus;
+	const openWorkspaces = async () => {
+		chip.props.onPress();
+		await settle(2);
+		return wsSpec ? wsSpec.render(viewStub(), {}) : null;
+	};
+	const rowOf = (tree, name) => {
+		let hit = null;
+		walk(tree, (n) => { if (!hit && String(n.props?.key || "").indexOf("hub-ws-row-") === 0 && texts(n).includes(name)) hit = n; });
+		return hit;
+	};
+	const findNode = (root, match) => {
+		let hit = null;
+		walk(root, (n) => { if (!hit && match(n)) hit = n; });
+		return hit;
+	};
+	const rowAction = (row, label) => {
+		let hit = null;
+		walk(row, (n) => {
+			if (hit || (n.kind !== "button" && n.kind !== "iconButton" && n.kind !== "pill") || !n.props) return;
+			if (n.props.text === label || n.props.label === label) hit = n;
+		});
+		return hit;
+	};
+	const wsRows = (tree) => {
+		const rows = [];
+		walk(tree, (n) => { if (String(n.props?.key || "").indexOf("hub-ws-row-") === 0) rows.push(n); });
+		return rows;
+	};
+	let tree = await openWorkspaces();
+	const opened = calls.dialogs[calls.dialogs.length - 1];
+	check("the chip opens the workspace dialog", !!opened && opened.id === "hub-workspaces", JSON.stringify(opened));
+	check("opening the dialog focuses its search field", calls.editorFocus === focusBefore + 1, String(calls.editorFocus - focusBefore));
+	const header = findNode(tree, (n) => n.props?.key === "hub-ws-header");
+	check("the dialog has a heading and a description", !!header && header.props.title === "Workspaces" && header.props.description === "Main repo is the root. Pick a node to open a session.", header && header.props.description);
+	check("the dialog fills the large picker and returns focus to the chip", tree.kind === "frame" && tree.props.h === "full" && tree.props.focusReturn === "hub-bar-ws", tree.kind + " / " + tree.props.focusReturn);
+	const fieldNode = findNode(tree, (n) => n.props?.key === "hub-ws-search");
+	check("the search field leads into the workspace list", !!fieldNode && fieldNode.kind === "field" && fieldNode.props.icon === "magnifying-glass" && fieldNode.props.focusDown === "hub-ws-list", fieldNode && fieldNode.props.focusDown);
+	const rows = wsRows(tree);
+	const rowNames = rows.map((r) => texts(r));
+	check("the dialog lists only folders canonically in the current workspace", rows.length === 3 && !rowNames.some((x) => x.includes("loose") || x.includes("open-platform") || x.includes("other-repo")), JSON.stringify(rowNames));
+	check("the current folder comes first and is marked", texts(rows[0]).includes("project") && texts(rows[0]).includes("Current") && rows.filter((r) => texts(r).includes("Current")).length === 1, JSON.stringify(rowNames));
+	check("the main repository is the root node", texts(rows[0]).includes("Main repo"), texts(rows[0]));
+	const treeCol = findNode(tree, (n) => n.props?.key === "hub-ws-tree");
+	check("worktrees sit on a file-tree rail under the main repo", !!treeCol && treeCol.kind === "col" && treeCol.children.length === rows.length - 1 && treeCol.children.every((c) => String(c.props?.key || "").indexOf("hub-ws-branch-") === 0), JSON.stringify(treeCol && treeCol.props));
+	const firstBranch = treeCol && treeCol.children[0];
+	const firstGutter = firstBranch && firstBranch.children[0];
+	check("each worktree has an indent stub, then an indented node", !!firstBranch && firstBranch.children.length === 2 && firstBranch.children[1].children[0] === rowOf(tree, "agentscope-merge-web"), JSON.stringify(firstBranch && firstBranch.children.map((c) => c.props?.key)));
+	check("the rail is visible and the row gap is larger", !!firstGutter && firstGutter.props.border === "border-strong" && firstGutter.props.borderSides?.[3] === 1 && firstBranch.props.py === 7 && findNode(tree, (n) => n.props?.key === "hub-ws-list").props.gap === 10, JSON.stringify(firstGutter && firstGutter.props));
+	const lastBranch = treeCol && treeCol.children[treeCol.children.length - 1];
+	const lastGutter = lastBranch && lastBranch.children[0];
+	check("the last branch stops at the stub instead of running down", !!lastGutter && lastGutter.kind === "col" && lastGutter.children[0].props?.h === "50%" && lastGutter.children[0].props?.borderSides?.[3] === 1 && lastGutter.children[1].props?.key === "hub-ws-branch-stub-1", JSON.stringify(lastGutter && lastGutter.children.map((c) => c.props)));
+	check("the tree has no full-width margin overflow", !!treeCol && treeCol.props.ml === undefined && treeCol.props.w === "full");
+	check("the old chevron chain is gone", !walkFind(tree, (n) => /^hub-ws-edge-[0-9]+$/.test(String(n.props?.key || ""))));
+	check("the row reads avatar, text, then actions left to right", rows.every((r) => r.props.direction === "row") && rows.every((r) => {
+		const keys = (r.children || []).map((c) => String(c.props?.key || ""));
+		return keys.length === 3 && keys[0].indexOf("hub-ws-avatar-") === 0 && keys[1].indexOf("hub-ws-text-") === 0 && keys[2].indexOf("hub-ws-actions-") === 0;
+	}), JSON.stringify(rows[0].children && rows[0].children.map((c) => c.props?.key)));
+	const wsFooter = findNode(tree, (n) => n.props?.key === "hub-ws-footer");
+	check("the dialog footer is left aligned", !!wsFooter && wsFooter.props.justify === "start", wsFooter && wsFooter.props.justify);
+	check("folders are checked through the host location resolver", calls.locationChecks.includes(worktreeRoot + "/agentscope-merge-web") && calls.locationChecks.includes(goneWorktree) && calls.locationChecks.includes(otherRepo), JSON.stringify(calls.locationChecks));
+	check("a different repository with the same stored projectId is excluded", !rowNames.some((x) => x.includes("other-repo")), JSON.stringify(rowNames));
+	check("a missing workspace is hidden instead of remaining clickable", !rowNames.some((x) => x.includes("open-platform")), JSON.stringify(rowNames));
+	check("the dialog states how many missing folders were hidden", texts(tree).includes("1 missing folder hidden"), texts(tree));
+	const avatar = findNode(rows[0], (n) => String(n.props?.key || "").indexOf("hub-ws-avatar-") === 0);
+	check("each workspace starts with an initial tile", !!avatar && String(avatar.props.fill || "").indexOf("avatar-") === 0 && texts(avatar).length === 1, avatar && avatar.props.fill);
+	check("a folder offers copy and reveal actions", !!rowAction(rowOf(tree, "agentscope-merge-web"), "Copy path") && !!rowAction(rowOf(tree, "agentscope-merge-web"), "Open containing folder"));
+	const copyPill = rowAction(rowOf(tree, "agentscope-merge-web"), "Copy path");
+	const revealAction = rowAction(rowOf(tree, "agentscope-merge-web"), "Open containing folder");
+	const rootAction = rowAction(rows[0], "Main repo");
+	const currentAction = rowAction(rows[0], "Current workspace");
+	check("all four controls are icon-only buttons with hover help", !!copyPill && copyPill.kind === "iconButton" && revealAction.kind === "iconButton" && rootAction.kind === "iconButton" && currentAction.kind === "iconButton" && [copyPill, revealAction, rootAction, currentAction].every((b) => b.props.help && b.props.icon && b.props.label), copyPill && copyPill.kind);
+	const rootActions = findNode(rows[0], (n) => String(n.props?.key || "").indexOf("hub-ws-actions-") === 0);
+	const actionButtons = (rootActions && rootActions.children || []).filter((n) => n && n.kind === "iconButton");
+	check("all four controls share one centered row", !!rootActions && rootActions.props.align === "center" && actionButtons.length === 4 && actionButtons.map((n) => n.props.icon).join(",") === "line-md-home,line-md-check,line-md-clipboard,line-md-folder", JSON.stringify(actionButtons.map((n) => n.props.icon)));
+	for (const name of ["line-md-home", "line-md-check", "line-md-clipboard", "line-md-folder", "line-md-close"]) {
+		const svg = fs.readFileSync(path.join(__dirname, "..", "icons", name + ".svg"), "utf8");
+		check("line-md icon is animated and monochrome: " + name, /<animate\b/.test(svg) && svg.includes("currentColor") && !/#[0-9a-f]{3,8}/i.test(svg) && !/<mask\b/.test(svg), svg.slice(0, 80));
+	}
+	check("the edit/new-session icon is gone from every node", !walkFind(tree, (n) => n.kind === "iconButton" && String(n.props?.icon || "").indexOf("new-session") === 0), "edit icon still present");
+	check("the dialog no longer offers to add a workspace", !walkFind(tree, (n) => String(n.props?.key || "") === "hub-ws-add" || /Add workspace/i.test(n.props?.text || "")), "add button still present");
+
+	wsEditor.SetText("chassis");
+	await settle(1);
+	tree = wsSpec.render(viewStub(), {});
+	const filtered = wsRows(tree);
+	check("typing narrows the list by name", filtered.length === 1 && texts(filtered[0]).includes("chassis-control"), JSON.stringify(filtered.map(texts)));
+	check("the section count follows the filter", texts(tree).includes("1 of 3 workspaces"), texts(tree));
+	wsEditor.SetText("open-platform");
+	await settle(1);
+	tree = wsSpec.render(viewStub(), {});
+	check("search cannot bring back a hidden folder", wsRows(tree).length === 0, texts(tree));
+
+	wsEditor.SetText("no-such-folder");
+	await settle(1);
+	tree = wsSpec.render(viewStub(), {});
+	check("a filter with no matches explains itself", texts(tree).includes("No folder matches this filter."), texts(tree));
+	check("an empty result renders no workspace rows", wsRows(tree).length === 0);
+	const clearFilter = findNode(tree, (n) => n.props?.key === "hub-ws-clear");
+	check("an empty result offers to clear the filter", !!clearFilter && clearFilter.kind === "button" && clearFilter.props.text === "Clear filter");
+	if (clearFilter) clearFilter.props.onPress();
+	await settle(1);
+	check("clearing the filter brings the list back", wsEditor.Text() === "" && texts(wsSpec.render(viewStub(), {})).includes("chassis-control"));
+
+	wsEditor.SetText("chassis");
+	await settle(1);
+	tree = wsSpec.render(viewStub(), {});
+	const submitField = findNode(tree, (n) => n.props?.key === "hub-ws-search");
+	const confirmsBeforeEnter = calls.confirms.length;
+	const draftsBeforeEnter = calls.drafts.length;
+	if (submitField && submitField.props.onSubmit) submitField.props.onSubmit({ text: "chassis" });
+	check("Enter in the search asks before opening the first match", calls.confirms.length === confirmsBeforeEnter + 1, JSON.stringify(calls.confirms.at(-1)));
+	await settle(2);
+	check("Enter in the search opens the first match", calls.drafts.length === draftsBeforeEnter + 1 && calls.drafts[draftsBeforeEnter][0].directory === worktreeRoot + "/chassis-control", JSON.stringify(calls.drafts.slice(draftsBeforeEnter)));
+
+	tree = await openWorkspaces();
+	const closesBefore = calls.dialogCloses;
+	rowAction(rowOf(tree, "agentscope-merge-web"), "Copy path").props.onPress();
+	await settle(2);
+	check("a folder copies its path", calls.copied.includes(worktreeRoot + "/agentscope-merge-web"), JSON.stringify(calls.copied));
+	check("an action closes the dialog", calls.dialogCloses === closesBefore + 1 && wsSpec.render(viewStub(), {}) === null, String(calls.dialogCloses - closesBefore));
+
+	tree = await openWorkspaces();
+	const guardedRow = rowOf(tree, "agentscope-merge-web");
+	const childKey = rowAction(guardedRow, "Copy path").props.key;
+	const beforeGuard = { drafts: calls.drafts.length, closes: calls.dialogCloses, confirms: calls.confirms.length };
+	guardedRow.props.onPress({ key: childKey });
+	await settle(1);
+	check("a bubbled child press does not run the row's switch action", calls.drafts.length === beforeGuard.drafts && calls.dialogCloses === beforeGuard.closes && calls.confirms.length === beforeGuard.confirms, JSON.stringify(beforeGuard) + " -> " + calls.drafts.length + "/" + calls.dialogCloses + "/" + calls.confirms.length);
+
+	tree = await openWorkspaces();
+	rowAction(rowOf(tree, "chassis-control"), "Open containing folder").props.onPress();
+	await settle(2);
+	check("a folder can be revealed", calls.revealed.includes(worktreeRoot + "/chassis-control"), JSON.stringify(calls.revealed));
+
+	tree = await openWorkspaces();
+	const confirmsBeforeClick = calls.confirms.length;
+	const draftsBeforeClick = calls.drafts.length;
+	const closesBeforeClick = calls.dialogCloses;
+	rowOf(tree, "agentscope-merge-web").props.onPress();
+	check("clicking a node asks whether to open its session first", calls.confirms.length === confirmsBeforeClick + 1, JSON.stringify(calls.confirms.at(-1)));
+	const ask = calls.confirms.at(-1) || {};
+	check("the confirmation names the node directory", String(ask.body || "").includes(worktreeRoot + "/agentscope-merge-web") && ask.title === "Open session?" && ask.confirmLabel === "Open" && ask.cancelLabel === "Cancel", JSON.stringify(ask));
+	check("nothing opens before the confirmation resolves", calls.drafts.length === draftsBeforeClick && calls.dialogCloses === closesBeforeClick);
+	await settle(2);
+	check("confirming a folder without a tab opens a draft there", calls.drafts.length === draftsBeforeClick + 1 && calls.drafts[draftsBeforeClick][0].directory === worktreeRoot + "/agentscope-merge-web" && calls.drafts[draftsBeforeClick][0].serverKey === "local", JSON.stringify(calls.drafts.slice(draftsBeforeClick)));
+
+	tree = await openWorkspaces();
+	const beforeCancel = { drafts: calls.drafts.length, closes: calls.dialogCloses, confirms: calls.confirms.length };
+	confirmResult = false;
+	rowOf(tree, "chassis-control").props.onPress();
+	await settle(2);
+	check("cancelling the confirmation keeps the graph open and opens nothing", calls.confirms.length === beforeCancel.confirms + 1 && calls.drafts.length === beforeCancel.drafts && calls.dialogCloses === beforeCancel.closes && !!wsSpec.render(viewStub(), {}), JSON.stringify(beforeCancel));
+	confirmResult = true;
+
+	tree = await openWorkspaces();
+	rowOf(tree, "project").props.onPress();
+	await settle(2);
+	check("confirming a folder with an open tab focuses it", calls.tabFocus.join() === "tab_1", JSON.stringify(calls.tabFocus));
+	check("the add-workspace path is gone", calls.projects.length === 0, JSON.stringify(calls.projects));
+
+	tree = await openWorkspaces();
+	const rootDelete = rowAction(wsRows(tree)[0], "Delete folder");
+	check("the main repo has no delete button", !rootDelete);
+	const deleteButton = rowAction(rowOf(tree, "agentscope-merge-web"), "Delete folder");
+	check("a non-main worktree has a delete icon button", !!deleteButton && deleteButton.kind === "iconButton" && deleteButton.props.icon === "line-md-close", deleteButton && deleteButton.props.icon);
+	const deletesBefore = calls.worktreeDeletes.length;
+	const confirmsBeforeDelete = calls.confirms.length;
+	deleteButton.props.onPress();
+	check("delete asks for confirmation first", calls.confirms.length === confirmsBeforeDelete + 1 && calls.confirms.at(-1).destructive === true && calls.confirms.at(-1).title === "Delete this folder?", JSON.stringify(calls.confirms.at(-1)));
+	await settle(2);
+	check("confirming delete calls the worktree DELETE API", calls.worktreeDeletes.length === deletesBefore + 1 && calls.worktreeDeletes[deletesBefore].projectID === "proj_current" && calls.worktreeDeletes[deletesBefore].directory === worktreeRoot + "/agentscope-merge-web" && calls.worktreeDeletes[deletesBefore].force === true, JSON.stringify(calls.worktreeDeletes.slice(deletesBefore)));
+	const afterDelete = wsSpec.render(viewStub(), {});
+	check("the deleted worktree disappears from the graph", !texts(afterDelete).includes("agentscope-merge-web") && wsRows(afterDelete).length === 2, JSON.stringify(wsRows(afterDelete).map(texts)));
+
+	tree = await openWorkspaces();
+	confirmResult = false;
+	const beforeCancelDelete = calls.worktreeDeletes.length;
+	rowAction(rowOf(tree, "chassis-control"), "Delete folder").props.onPress();
+	await settle(2);
+	check("cancelling delete keeps the worktree", calls.worktreeDeletes.length === beforeCancelDelete && !!wsSpec.render(viewStub(), {}), JSON.stringify(calls.worktreeDeletes.slice(beforeCancelDelete)));
+	confirmResult = true;
+
+	const realDirectory = session.directory;
+	session.directory = "";
+	composerDir = "/tmp/draft-folder";
+	const draftBar = barSpec.render(null, { sessionId: "ses_1", width: 300 });
+	check("a session without a folder falls back to the composer", texts(draftBar).includes("draft-folder"), texts(draftBar));
+	session.directory = realDirectory;
+	composerDir = "";
+	prefs.Set({ autoUpdate: false, showWorkspace: false });
+	const barWithoutChip = barSpec.render(null, { sessionId: "ses_1", width: 300 });
+	check("the chip follows its preference", !walkFind(barWithoutChip, (n) => String(n.props?.key || "") === "hub-bar-ws"));
+	prefs.Set({ autoUpdate: false });
 	// The panel starts closed: the startup ensure must open it exactly once, and must not
 	// keep reopening one the user closed afterwards.
 	panelState = "closed";
@@ -867,11 +1176,12 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 
 	const changesCommand = calls.commands.find((c) => c.id === "changes");
 	check("changes command registered", !!changesCommand);
+	const dialogsBefore = calls.dialogs.length;
 	changesCommand.run();
-	check("dialog waits for the palette to close", calls.dialogs.length === 0);
+	check("dialog waits for the palette to close", calls.dialogs.length === dialogsBefore);
 	await settle(2);
 	check("diff dialog opened", calls.dialogs.some((d) => d.id === "hub-changes"));
-	const dialogView = calls.dialog.render({}, { data: { path: "init.js" } });
+	const dialogView = calls.dialogSpecs["hub-changes"].render({}, { data: { path: "init.js" } });
 	check("dialog renders diff view", !!dialogView && walkFind(dialogView, (n) => n.kind === "diffView"));
 	check("dialog shows the document's totals", !!dialogView && texts(dialogView).includes("2 +48 −8"));
 
@@ -1044,6 +1354,28 @@ check("todos scroll inside their module", !!(todosScroll && todosScroll.props.sc
 	check("a finished turn grows the habitat", !!beforeTurn && !!afterTurn && afterTurn !== beforeTurn
 		&& lastFrame("ses_idle") === afterTurn,
 		[beforeTurn, afterTurn, lastFrame("ses_idle")].join(" / "));
+
+	// A host without the Dialog service still hands over the path: the chip copies it.
+	const bareSlots = [];
+	windowFactory({
+		GetService: (name) => (name === "Dialog" ? undefined : services[name]),
+		AddSlot: (spec) => { bareSlots.push(spec); return handle(spec.at); },
+		AddPanel: (spec) => handle("panel:" + spec.id),
+		AddSettingsPage: () => handle("settings"),
+		AddDialog: () => handle("dialog"),
+		AddTitlebarItem: () => handle("title"),
+		AddComposerPill: () => handle("pill"),
+		AddCommand: () => {},
+		Disposing: signal(),
+	});
+	await settle(2);
+	const bareBar = bareSlots.find((s) => s.at === "window.bottom").render(null, { sessionId: "ses_1", width: 300 });
+	let bareChip = null;
+	walk(bareBar, (n) => { if (!bareChip && String(n.props?.key || "") === "hub-bar-ws") bareChip = n; });
+	const copiedBefore = calls.copied.length;
+	if (bareChip) bareChip.props.onPress();
+	await settle(2);
+	check("without a Dialog service the chip copies the path", !!bareChip && calls.copied.length === copiedBefore + 1 && calls.copied[calls.copied.length - 1] === "/tmp/project", JSON.stringify(calls.copied.slice(copiedBefore)));
 
 	console.log(failures ? "\n" + failures + " failure(s)" : "\nall checks passed");
 	process.exitCode = failures ? 1 : 0;
