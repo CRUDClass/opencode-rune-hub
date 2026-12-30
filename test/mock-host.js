@@ -280,6 +280,7 @@ const defaultTurns = [
 ];
 let timelineTurns = defaultTurns;
 
+const deletedEvent = signal();
 const services = {
 	Sessions: {
 		Changed: signal(),
@@ -310,6 +311,7 @@ const services = {
 		OpenProject: (...a) => calls.projects.push(a),
 	},
 	Server: {
+		OnEvent: (name, opts) => name === "session.deleted" && opts.server === "*" ? deletedEvent : signal(),
 		RequestAsync: async (method, url, body) => {
 			if (method === "DELETE" && url === "/api/worktree") {
 				calls.worktreeDeletes.push(body);
@@ -815,6 +817,15 @@ async function settle(rounds, stepMs) {
 	for (let i = 0; i < 10; i++) services.Sessions.Changed.Fire(worktreeB);
 	await settle(2);
 	check("workspace snapshot gates counts, scopes child work and coalesces removal events", pendingCounts && wsReady && wsReads === 1 && calls.locationChecks.length === checksBeforeStorm && wsBar().props.help?.includes("Attention 0 · Errors 0 · Waiting 0 · Running 1"), JSON.stringify({ pendingCounts, wsReady, wsReads, help: wsBar().props.help }));
+	wsExtra.push(errorSession);
+	services.Sessions.Changed.Fire(errorSession);
+	await settle(1);
+	const hadError = wsBar().props.help.includes("Errors 1");
+	wsExtra.pop();
+	wsReads = 0;
+	deletedEvent.Fire({ type: "session.deleted", serverId: session.serverId, data: { sessionID: errorSession.id } });
+	await settle(1);
+	check("official deletion event removes counts without a Sessions.Changed", hadError && wsReads === 1 && wsBar().props.help.includes("Errors 0"), wsReads);
 	services.Sessions.List = listSessions;
 
 	const failedList = () => { throw new Error("mock session read failed"); };
