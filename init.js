@@ -2045,7 +2045,9 @@ echo "updated $dir"`;
 				const rounds = out.slice(0, 30);
 				try {
 					let acursor = null;
-					for (let page = 0; page < 8; page++) {
+					const seenCursors = new Set();
+					// One request can span many assistant pages; stop at the oldest visible request.
+					while (true) {
 						const query = acursor ? "cursor=" + encodeURIComponent(acursor) : "order=desc";
 						const apath = "/api/session/" + encodeURIComponent(s.id) + "/message?type=assistant&limit=30&" + query;
 						const ares = await server.RequestAsync("GET", apath, undefined, s.serverId ? { server: s.serverId } : undefined);
@@ -2060,7 +2062,8 @@ echo "updated $dir"`;
 						const last = arows[arows.length - 1];
 						const oldestReply = (last && last.time && last.time.created) || 0;
 						const oldestRound = rounds.length && rounds[rounds.length - 1].ts;
-						if (!acursor || !arows.length || (oldestReply && oldestRound && oldestReply <= oldestRound)) break;
+						if (!acursor || !arows.length || (oldestReply && oldestRound && oldestReply <= oldestRound) || seenCursors.has(acursor)) break;
+						seenCursors.add(acursor);
 					}
 				} catch (_) {}
 				if (out.length) entry.rounds = rounds;
