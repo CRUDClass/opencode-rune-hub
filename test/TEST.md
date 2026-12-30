@@ -45,4 +45,15 @@ The dialog is a large file-tree: a dialog header, a search field, a `Main repo` 
 | `216ddd3` → `4b78e59` | Enter uses the first displayed title match, not insertion order. |
 | `64b8893` → `39f1152` | Changing sessions in the same scope repeats no location requests. |
 
-**OpenCode Dev, 2026-12-30 (macOS Accessibility):** reloaded the installed checkout, observed one running session, 20 missing folders hidden and three top-level rows in one workspace. A title search narrowed to one row. Enter opened that session with a missing-anchor notice; the reverse selection switched back to the 14-turn session without reopening the picker. The host did not consistently expose anchors for other sessions. No pixel-level highlight check, real deletion, multi-worktree or live permission/question scenarios were exercised. Before release, verify those paths using disposable worktrees and sessions, including whether removal emits `Sessions.Changed`.
+**OpenCode Dev, 2026-12-30 (macOS Accessibility and screen capture, checkout `ec18baa`, CLI `v0.0.0-dev-1637`):** The original project showed one running session and 20 missing folders hidden. Searching by title narrowed the picker to one session; Enter switched sessions without reopening the picker. Follow-up tests used a disposable Git repository, one linked worktree and five sessions.
+
+| Real host scenario | Observation |
+| --- | --- |
+| Concurrent runs | The main checkout and linked worktree each showed one running session, two in total. |
+| Permission and question | With auto-accept disabled only for the test project, a pending `pwd` shell permission and an unanswered question showed distinct labels, one per workspace. Both the picker and bottom bar showed two waiting, zero errors and zero running. Interrupting the two requests reduced attention from 2 to 1 to 0. |
+| Current session | Selecting the two-turn session highlighted user turn 2/2. At (950, 328) the background changed from `#25262F` to `#393647` and back; the first turn at (950, 172) stayed `#25262F`. |
+| Cross-workspace navigation — partial | Both directions opened the correct session but showed the missing-anchor notice. Opening the tab is verified; **precise cross-session highlighting is not**. |
+| Session deletion — stale row | An idle session still appeared in the open picker after the server returned 404. A temporary installed-copy probe counted a `Sessions.Changed` event on rename (0 → 1), but none for deletion: the target counter stayed at 1 and list reads at 9 over a 6.9 s observation. Two events for other sessions later raised reads to 11 and removed the stale row. Do not rely on deletion alone to refresh the picker or badge. |
+| Worktree removal | The picker's delete confirmation named the exact disposable worktree. After confirmation the count fell from 2 to 1, the directory was absent, and both `git worktree list` and the host inventory retained only the main checkout. |
+
+Restored the project's default auto-accept setting and the original session. The installed plugin was reloaded without the probe and compared byte-for-byte with the checkout. All five disposable session IDs returned 404 after cleanup.
