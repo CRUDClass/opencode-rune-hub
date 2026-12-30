@@ -1474,7 +1474,14 @@ echo "updated $dir"`;
 	// the canonical checkout: worktrees share it, another repo with the same name does not.
 	async function wsLocation(directory, serverId) {
 		const path = "/api/location?location%5Bdirectory%5D=" + encodeURIComponent(directory);
-		const res = await server.RequestAsync("GET", path, undefined, { server: serverId });
+		let res;
+		try {
+			res = await server.RequestAsync("GET", path, undefined, { server: serverId });
+		} catch (error) {
+			// 桌面宿主也会将已删除目录的 404 作为异常抛出。
+			if (error?.status === 404 || /http status: 404$/.test(String(error))) return null;
+			throw error;
+		}
 		if (res?.status === 404) return null;
 		if (!res?.ok || !res.json) throw new Error(res?.error || "Location HTTP " + res?.status);
 		return res.json.project || {};
