@@ -2042,17 +2042,28 @@ echo "updated $dir"`;
 					cursor = res.json.cursor?.next;
 					if (!cursor || !rows.length) break;
 				}
+				const rounds = out.slice(0, 30);
 				try {
-					const apath = "/api/session/" + encodeURIComponent(s.id) + "/message?type=assistant&limit=30&order=desc";
-					const ares = await server.RequestAsync("GET", apath, undefined, s.serverId ? { server: s.serverId } : undefined);
-					const arows = (ares && ares.ok && ares.json && ares.json.data) || [];
-					for (const m of arows) {
-						// Rounds are newest-first; the newest earlier request owns an unparented reply.
-						const round = out.find(r => r.ts && r.ts <= ((m.time && m.time.created) || 0));
-						harvestAssistantRow(s, m, round && round.id);
+					let acursor = null;
+					for (let page = 0; page < 8; page++) {
+						const query = acursor ? "cursor=" + encodeURIComponent(acursor) : "order=desc";
+						const apath = "/api/session/" + encodeURIComponent(s.id) + "/message?type=assistant&limit=30&" + query;
+						const ares = await server.RequestAsync("GET", apath, undefined, s.serverId ? { server: s.serverId } : undefined);
+						if (!ares || !ares.ok || !ares.json) break;
+						const arows = Array.isArray(ares.json.data) ? ares.json.data : [];
+						for (const m of arows) {
+							// Rounds are newest-first; the newest earlier request owns an unparented reply.
+							const round = rounds.find(r => r.ts && r.ts <= ((m.time && m.time.created) || 0));
+							harvestAssistantRow(s, m, round && round.id);
+						}
+						acursor = ares.json.cursor?.next;
+						const last = arows[arows.length - 1];
+						const oldestReply = (last && last.time && last.time.created) || 0;
+						const oldestRound = rounds.length && rounds[rounds.length - 1].ts;
+						if (!acursor || !arows.length || (oldestReply && oldestRound && oldestReply <= oldestRound)) break;
 					}
 				} catch (_) {}
-				if (out.length) entry.rounds = out.slice(0, 30);
+				if (out.length) entry.rounds = rounds;
 			} catch (_) {
 			} finally {
 				entry.busy = false;
