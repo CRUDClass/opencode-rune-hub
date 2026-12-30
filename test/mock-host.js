@@ -212,7 +212,6 @@ const workflowBySession = { ses_idle: idleRows, ses_error: errorRows, ses_wait: 
 const assistantRows = [
 	{
 		id: "msg_a1",
-		parentID: "msg_u1",
 		type: "assistant",
 		tokens: { output: 800, reasoning: 200 },
 		time: { created: t0 + 2000, firstToken: t0 + 2100, streamed: t0 + 4000, completed: t0 + 5000 },
@@ -974,7 +973,7 @@ async function settle(rounds, stepMs) {
 	});
 	check("context bar segments are measured", contextSegments.some((node) => typeof node.props.w === "number" && node.props.w > 0), JSON.stringify(contextSegments.map((node) => node.props.key)));
 	check("panel shows changes", texts(panel).includes("Changes") && texts(panel).includes("init.js"));
-	check("panel shows receipts", texts(panel).includes("2 tools") && texts(panel).includes("tok"), texts(panel));
+	check("panel associates receipts without parentID", texts(panel).includes("2 tools") && texts(panel).includes("tok"), texts(panel));
 	check("panel shows agents", texts(panel).includes("Child"));
 
 // The panel body is not the scroll container anymore: each module owns its overflow.
