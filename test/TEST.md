@@ -44,6 +44,8 @@ The dialog is a large file-tree: a dialog header, a search field, a `Main repo` 
 | `533768a` → `f2a8833` | When no anchor is available prefer `Tabs.Open` for the target session, not an empty draft. |
 | `216ddd3` → `4b78e59` | Enter uses the first displayed title match, not insertion order. |
 | `64b8893` → `39f1152` | Changing sessions in the same scope repeats no location requests. |
+| `1dd8f36` → `5215ffa`, `ebbb6c8` → `3665637` | A `Server.OnEvent("session.deleted", { server: "*" })` notification invalidates counts without `Sessions.Changed`. Scope the new snapshot by routed server, not by the notification payload. |
+| `9c98a56` → `956caca` | Open a non-current session before reading its turns. Ignore unrelated timeline updates and scroll exactly once after routing and loading. A missing anchor in the current session no longer opens a draft. |
 
 **OpenCode Dev, 2026-12-30 (macOS Accessibility and screen capture, checkout `ec18baa`, CLI `v0.0.0-dev-1637`):** The original project showed one running session and 20 missing folders hidden. Searching by title narrowed the picker to one session; Enter switched sessions without reopening the picker. Follow-up tests used a disposable Git repository, one linked worktree and five sessions.
 
@@ -53,7 +55,11 @@ The dialog is a large file-tree: a dialog header, a search field, a `Main repo` 
 | Permission and question | With auto-accept disabled only for the test project, a pending `pwd` shell permission and an unanswered question showed distinct labels, one per workspace. Both the picker and bottom bar showed two waiting, zero errors and zero running. Interrupting the two requests reduced attention from 2 to 1 to 0. |
 | Current session | Selecting the two-turn session highlighted user turn 2/2. At (950, 328) the background changed from `#25262F` to `#393647` and back; the first turn at (950, 172) stayed `#25262F`. |
 | Cross-workspace navigation — partial | Both directions opened the correct session but showed the missing-anchor notice. Opening the tab is verified; **precise cross-session highlighting is not**. |
-| Session deletion — stale row | An idle session still appeared in the open picker after the server returned 404. A temporary installed-copy probe counted a `Sessions.Changed` event on rename (0 → 1), but none for deletion: the target counter stayed at 1 and list reads at 9 over a 6.9 s observation. Two events for other sessions later raised reads to 11 and removed the stale row. Do not rely on deletion alone to refresh the picker or badge. |
+| Session deletion — stale row | An idle session still appeared in the open picker after the server returned 404. A temporary installed-copy probe counted a `Sessions.Changed` event on rename (0 → 1), but none for deletion: the target counter stayed at 1 and list reads at 9 over a 6.9 s observation. Two events for other sessions later raised reads to 11 and removed the stale row. This build did not subscribe to the server deletion event; see the recheck below. |
 | Worktree removal | The picker's delete confirmation named the exact disposable worktree. After confirmation the count fell from 2 to 1, the directory was absent, and both `git worktree list` and the host inventory retained only the main checkout. |
 
 Restored the project's default auto-accept setting and the original session. The installed plugin was reloaded without the probe and compared byte-for-byte with the checkout. All five disposable session IDs returned 404 after cleanup.
+
+**Official API recheck (2026-12-30, same host, contract 1.20):** The deletion event reached the window with `type=session.deleted` and the deleted ID already absent from `Sessions.List`. With the final build (`3665637`), deleting a disposable session returned 404 on read-back and changed the still-open picker from one matching row to none without reopening it. No polling is used. The server event is a refresh trigger only.
+
+For a different session on this checkout, the temporary probe opened the tab, confirmed the routed session, found a user turn and received `true` from `Timeline.ScrollToMessage` with `highlight: true`. After removing the probe, the installed build opened the correct session. This checks API acceptance, not the highlight pixels across worktrees. The original tab was restored and the disposable sessions removed.
