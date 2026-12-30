@@ -1300,28 +1300,60 @@ echo "updated $dir"`;
 		});
 	}
 
-	function wsJump(row, session, seq) {
-		if (!wsOpen || wsCheckSeq !== seq) return;
-		let anchor;
-		try {
-			anchor = timeline.Turns(session.id).slice().reverse().find(turn => turn.role === "user" && turn.messageId);
-		} catch (error) {
-			console.error("[hub] workspace session timeline unavailable", error);
+	let wsPendingJump = null;
+	function wsCancelJump() {
+		if (wsPendingJump) clearTimeout(wsPendingJump.timer);
+		wsPendingJump = null;
+	}
+
+	function wsTryJump(routeChanged = false) {
+		const jump = wsPendingJump;
+		if (!jump) return;
+		const routed = sessions.Routed();
+		if (routed?.id !== jump.id || routed.serverId !== jump.server) {
+			if (routeChanged) wsCancelJump();
+			return;
 		}
-		closeWorkspaces();
 		try {
-			if (anchor && timeline.ScrollToMessage(session.id, anchor.messageId, { highlight: true })) return;
+			const anchor = timeline.Turns(jump.id).slice().reverse().find(turn => turn.role === "user" && turn.messageId);
+			if (!anchor && jump.wait) return;
+			wsCancelJump();
+			if (anchor && timeline.ScrollToMessage(jump.id, anchor.messageId, { highlight: true })) return;
 		} catch (error) {
+			wsCancelJump();
 			console.error("[hub] workspace session navigation failed", error);
 		}
-		let opened;
-		try {
-			opened = tabs?.Open?.({ server: row.server, sessionId: session.id });
-		} catch (error) {
-			console.error("[hub] workspace session tab unavailable", error);
+		toast?.Show({ title: t("ws.noAnchor"), description: jump.title });
+	}
+
+	function wsJump(row, session, seq) {
+		if (!wsOpen || wsCheckSeq !== seq) return;
+		wsCancelJump();
+		closeWorkspaces();
+		const routed = sessions.Routed();
+		const wait = routed?.id !== session.id || routed.serverId !== row.server;
+		const jump = wsPendingJump = { id: session.id, server: row.server, title: session.title, wait };
+		if (wait) {
+			// 计时器仅结束等待；只有宿主确认目标路由且提供锚点时才滚动。
+			jump.timer = setTimeout(() => {
+				if (wsPendingJump !== jump) return;
+				wsCancelJump();
+				toast?.Show({ title: t("ws.noAnchor"), description: jump.title });
+			}, 5000);
+			let opened;
+			try {
+				opened = tabs.Open({ server: row.server, sessionId: session.id });
+			} catch (error) {
+				console.error("[hub] workspace session tab unavailable", error);
+			}
+			if (!opened) {
+				wsCancelJump();
+				toast?.Show({ title: t("ws.noAnchor"), description: row.directory });
+				wsFocusRow(row);
+				return;
+			}
 		}
-		toast?.Show({ title: t("ws.noAnchor"), description: opened ? session.title : row.directory });
-		if (!opened) wsFocusRow(row);
+		wsTryJump();
 	}
 
 	function wsTopSessions(row, query) {
@@ -4598,6 +4630,7 @@ echo "updated $dir"`;
 	} catch (_) {}
 	try {
 		sessions.RoutedChanged.Connect((session) => {
+			wsTryJump(true);
 			syncPower(session);
 			if (wsScope === wsScopeKey(session, session?.directory)) wsSchedule();
 			else wsRefresh(true);
@@ -4606,6 +4639,7 @@ echo "updated $dir"`;
 	} catch (_) {}
 	try {
 		timeline.Changed.Connect(() => {
+			wsTryJump();
 			if (conf().showTurns) refresh();
 		});
 	} catch (_) {}
@@ -4725,6 +4759,7 @@ echo "updated $dir"`;
 
 	ctx.Disposing.Connect(() => {
 		stopped = true;
+		wsCancelJump();
 		try { if (powerLock) powerLock.Release(); } catch (_) {}
 		powerLock = null;
 		try { if (diffDoc) diffDoc.Close(); } catch (_) {}
