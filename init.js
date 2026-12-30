@@ -185,7 +185,7 @@ const STR = {
 		"ws.expand": "Expand sessions",
 		"ws.collapse": "Collapse sessions",
 		"ws.untitled": "Untitled session",
-		"ws.noAnchor": "Couldn't locate the user turn; opening its workspace",
+		"ws.noAnchor": "Couldn't locate the user turn",
 		"ws.loading": "Checking workspaces…",
 		"ws.unavailable": "Session status unavailable",
 		"ws.children": "Counts include subagents",
@@ -367,7 +367,7 @@ const STR = {
 		"ws.expand": "展开会话",
 		"ws.collapse": "收起会话",
 		"ws.untitled": "未命名会话",
-		"ws.noAnchor": "无法定位到具体轮次，打开所在工作区",
+		"ws.noAnchor": "无法定位到具体轮次",
 		"ws.loading": "正在确认工作区…",
 		"ws.unavailable": "会话状态暂不可用",
 		"ws.children": "计数含子代理",
@@ -1314,9 +1314,16 @@ echo "updated $dir"`;
 		} catch (error) {
 			console.error("[hub] workspace session navigation failed", error);
 		}
-		toast?.Show({ title: t("ws.noAnchor"), description: row.directory });
-		wsFocusRow(row);
+		let opened;
+		try {
+			opened = tabs?.Open?.({ server: row.server, sessionId: session.id });
+		} catch (error) {
+			console.error("[hub] workspace session tab unavailable", error);
+		}
+		toast?.Show({ title: t("ws.noAnchor"), description: opened ? session.title : row.directory });
+		if (!opened) wsFocusRow(row);
 	}
+
 	function wsDetails(row) {
 		const seq = wsCheckSeq;
 		const query = wsFilter.trim().toLowerCase();
