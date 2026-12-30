@@ -892,6 +892,15 @@ async function settle(rounds, stepMs) {
 	panelState = previousPanelState;
 	timelineTurns = defaultTurns; services.Timeline.Turns = getTurns; services.Timeline.ScrollToMessage = scroll;
 
+	services.Server.RequestAsync = async (...args) => {
+		const result = await request(...args);
+		if (args[1].startsWith("/api/location?") && result.status === 404) throw new Error("Location not found: /gone: http status: 404");
+		return result;
+	};
+	await openWorkspaces();
+	check("workspace ignores rejected location 404 without losing valid sessions", !!wsNode("hub-ws-summary") && texts(wsRender()).includes("1 missing folder hidden"), texts(wsRender()).slice(0, 160));
+	services.Server.RequestAsync = request;
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
