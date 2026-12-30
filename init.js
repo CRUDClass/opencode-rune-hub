@@ -1500,6 +1500,10 @@ echo "updated $dir"`;
 		if (wsOpen) wsDialogRef?.Refresh();
 	}
 
+	function wsScopeKey(s, directory) {
+		return JSON.stringify([s?.serverId, s?.projectId, directory]);
+	}
+
 	function wsSchedule() {
 		if (stopped || wsQueued) return;
 		wsQueued = true;
@@ -1528,7 +1532,7 @@ echo "updated $dir"`;
 				if (wsOpen) closeWorkspaces();
 				return;
 			}
-			const scope = JSON.stringify([s.serverId, s.projectId, directory]);
+			const scope = wsScopeKey(s, directory);
 			if (wsOpen && (wsOpen.serverId !== s.serverId || wsOpen.directory !== directory)) closeWorkspaces();
 			if (force || scope !== wsScope) wsLocations = new Map();
 			wsScope = scope;
@@ -4592,7 +4596,8 @@ echo "updated $dir"`;
 	try {
 		sessions.RoutedChanged.Connect((session) => {
 			syncPower(session);
-			wsRefresh(true);
+			if (wsScope === wsScopeKey(session, session?.directory)) wsSchedule();
+			else wsRefresh(true);
 			refresh();
 		});
 	} catch (_) {}
