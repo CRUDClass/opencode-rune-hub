@@ -235,6 +235,17 @@ const manyUserRows = Array.from({ length: 60 }, (_, i) => {
 	const n = 60 - i;
 	return { id: "msg_m" + n, type: "user", text: "request " + n, time: { created: t0 + n * 1000 } };
 });
+// 30 newer replies fill the first page; the oldest displayed request needs page two.
+const manyAssistantRows = Array.from({ length: 31 }, (_, i) => {
+	const created = t0 + (i < 30 ? 60030 - i : 31000);
+	return {
+		id: "msg_ma" + i,
+		type: "assistant",
+		tokens: { output: 1, reasoning: 0 },
+		time: { created, firstToken: created, streamed: created + 1, completed: created + 1 },
+		content: [],
+	};
+});
 const manySession = Object.assign({}, session, { id: "ses_many", title: "Many turns", busy: false, status: "idle", updated: now - 2000 });
 
 const diffFiles = [
@@ -312,7 +323,15 @@ const services = {
 					? { ok: true, status: 200, json: { directory: path, project: { id: location.id, directory: path, canonical: location.canonical } } }
 					: { ok: false, status: 404 };
 			}
-			if (url.includes("type=assistant")) return { ok: true, json: { data: assistantRows } };
+			if (url.includes("type=assistant")) {
+				if (url.includes("/ses_many/")) {
+					const query = new URLSearchParams(url.split("?")[1]);
+					if (!query.has("cursor")) return { ok: true, json: { data: manyAssistantRows.slice(0, 30), cursor: { previous: null, next: "older+assistant=" } } };
+					if (query.has("order") || query.get("cursor") !== "older+assistant=") return { ok: false, status: 400 };
+					return { ok: true, json: { data: manyAssistantRows.slice(30), cursor: { previous: "newer", next: null } } };
+				}
+				return { ok: true, json: { data: assistantRows } };
+			}
 			if (url.includes("type=user")) {
 				calls.userFetches++;
 				if (failUser) return { ok: false, status: 500, error: "offline" };
@@ -934,6 +953,11 @@ async function settle(rounds, stepMs) {
 	check("directory keeps the newest 30 requests across pages",
 		roundIds.length === 30 && roundIds[0] === "msg_m60" && roundIds[29] === "msg_m31",
 		roundIds.length + " rows, first " + roundIds[0] + ", last " + roundIds[roundIds.length - 1]);
+	let oldestRound = null;
+	walk(manyPanel, (node) => {
+		if (node.props?.key === "hub-round-msg_m31") oldestRound = node;
+	});
+	check("directory pages receipts to the oldest displayed request", !!oldestRound && texts(oldestRound).includes("↳"), oldestRound ? texts(oldestRound) : "missing round");
 	routed = session;
 	// When the server fetch fails, the timeline fallback must keep the same 30-request window.
 	const longTurns = [];
