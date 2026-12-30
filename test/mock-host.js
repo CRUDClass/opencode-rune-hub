@@ -837,6 +837,30 @@ async function settle(rounds, stepMs) {
 	await settle(1);
 	check("workspace retry replaces unavailable state and ignores a late location failure", failedState && recovered && !!wsNode("hub-ws-summary") && wsRows(wsRender()).length === 3, JSON.stringify({ failedState, recovered }));
 
+	const history = Array.from({ length: 5 }, (_, i) => ({ ...idleSession, id: "history-" + i, title: "Old history " + i, updated: i + 1 }));
+	const active = Array.from({ length: 51 }, (_, i) => ({ ...worktreeA, id: "active-" + i, title: "Active " + i, busy: true }));
+	services.Sessions.List = () => [...wsOriginal, ...history, ...active, { ...child, busy: true }];
+	await openWorkspaces();
+	const mainExpand = findNode(rowOf(wsRender(), "project"), n => n.props?.key?.startsWith("hub-ws-expand-"));
+	const opensBeforeExpand = calls.confirms.length;
+	mainExpand?.props.onPress();
+	const mainText = texts(wsRender());
+	const mainReady = mainText.includes("Old history 4") && !mainText.includes("Old history 0") && !mainText.includes("Child") && mainText.includes("1 active subagent");
+	services.Sessions.Changed.Fire(session);
+	await settle(2);
+	const stillExpanded = texts(wsRender()).includes("Old history 4") && calls.confirms.length === opensBeforeExpand;
+	wsEditor.SetText("old history 0");
+	const searchReady = texts(wsRender()).includes("Old history 0") && !texts(wsRender()).includes("Old history 4") && wsRows(wsRender()).length === 1;
+	services.Sessions.Changed.Fire(session);
+	await settle(2);
+	const searchRetained = texts(wsRender()).includes("Old history 0");
+	wsEditor.SetText("");
+	findNode(rowOf(wsRender(), "agentscope-merge-web"), n => n.props?.key?.startsWith("hub-ws-expand-"))?.props.onPress();
+	let worktreeSessions = 0;
+	walk(wsRender(), n => { if (n.props?.key?.startsWith("hub-ws-session-") && n.props.key.includes("active-")) worktreeSessions++; });
+	check("workspace session lists preserve expansion, search hidden titles, and cap active rows", mainReady && stillExpanded && searchReady && searchRetained && worktreeSessions === 50 && texts(wsRender()).includes("2 more sessions"), JSON.stringify({ mainReady, stillExpanded, searchReady, searchRetained, worktreeSessions }));
+	services.Sessions.List = listSessions;
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
