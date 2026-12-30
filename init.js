@@ -179,8 +179,12 @@ const STR = {
 		"row.workspaceDesc": "Show the current folder in the bar; click it for a searchable list of this project's folders.",
 		"ws.label": "Workspaces",
 		"ws.subtitle": "Main repo is the root. Pick a node to open a session.",
-		"ws.search": "Filter by name or path…",
+		"ws.search": "Filter by workspace, path or session title…",
+		"status.unknown": "Unknown",
 		"ws.retry": "Retry",
+		"ws.expand": "Expand sessions",
+		"ws.collapse": "Collapse sessions",
+		"ws.untitled": "Untitled session",
 		"ws.loading": "Checking workspaces…",
 		"ws.unavailable": "Session status unavailable",
 		"ws.children": "Counts include subagents",
@@ -356,8 +360,12 @@ const STR = {
 		"row.workspaceDesc": "在底栏显示当前目录，点击打开当前项目的目录列表。",
 		"ws.label": "工作区",
 		"ws.subtitle": "以主仓库为根，选择一个节点打开会话。",
-		"ws.search": "按名称或路径筛选…",
+		"ws.search": "按工作区、路径或会话标题筛选…",
+		"status.unknown": "未知",
 		"ws.retry": "重试",
+		"ws.expand": "展开会话",
+		"ws.collapse": "收起会话",
+		"ws.untitled": "未命名会话",
 		"ws.loading": "正在确认工作区…",
 		"ws.unavailable": "会话状态暂不可用",
 		"ws.children": "计数含子代理",
@@ -1092,6 +1100,7 @@ echo "updated $dir"`;
 
 	let wsOpen = null;
 	let wsDialogRef = null;
+	const wsExpanded = new Set();
 	let wsFilter = "";
 	let wsSearch = null;
 	let wsSnapshot = { phase: "loading" };
@@ -1285,6 +1294,39 @@ echo "updated $dir"`;
 		});
 	}
 
+	function wsDetails(row) {
+		const query = wsFilter.trim().toLowerCase();
+		if (!query && !wsExpanded.has(wsKey(row))) return [];
+		const matchesFolder = wsMatches(row, query);
+		const kids = new Map();
+		const top = [];
+		for (const s of row.sessions) {
+			if (s.parentId) {
+				if (s.status !== "idle" && s.status !== "unknown") kids.set(s.parentId, (kids.get(s.parentId) || 0) + 1);
+			} else if (matchesFolder || wsTitleMatches(s, query)) top.push(s);
+		}
+		const rank = { error: 0, "waiting-permission": 1, "waiting-question": 1, busy: 2, idle: 3, unknown: 4 };
+		top.sort((a, b) => rank[a.status] - rank[b.status] || (b.updated || 0) - (a.updated || 0) || a.id.localeCompare(b.id));
+		const nodes = [];
+		let idle = 0;
+		for (const s of top) {
+			if (nodes.length === 50) break;
+			if (!query && s.status === "idle" && ++idle > 3) continue;
+			const activeKids = kids.get(s.id) || 0;
+			const label = [s.title || t("ws.untitled"), t("status." + s.status), s.updated ? clock(s.updated) : "", activeKids ? (lang() === "zh" ? activeKids + " 个活跃子代理" : activeKids + (activeKids === 1 ? " active subagent" : " active subagents")) : ""].filter(Boolean).join(" · ");
+			nodes.push(ui.row({ key: "hub-ws-session-" + s.id, w: "full", px: 12, py: 4, gap: 6, align: "center", label }, [
+				dot(STATUS[s.status]?.color || "text-muted"),
+				txt(label, { size: TYPE.meta, noWrap: true, truncate: true, minW: 0, shrink: true, help: label }),
+			]));
+		}
+		const more = top.length - nodes.length;
+		if (more) nodes.push(txt(lang() === "zh" ? "另有 " + more + (query ? " 个匹配结果" : " 个会话") : more + (query ? " more matches" : " more sessions"), { size: TYPE.meta, color: "text-muted" }));
+		return nodes;
+	}
+
+	function wsTitleMatches(s, query) {
+		return !s.parentId && query.split(/\s+/).every(word => String(s.title || "").toLowerCase().includes(word));
+	}
 	function workspaceRow(row) {
 		const id = wsKey(row);
 		const name = wsName(row);
@@ -1326,6 +1368,14 @@ echo "updated $dir"`;
 				]),
 				ui.col({ key: "hub-ws-text-" + id, grow: 1, shrink: true, minW: 0, gap: 2 }, [
 					ui.row({ key: "hub-ws-title-" + id, w: "full", gap: 6, align: "center", minW: 0 }, [
+						!wsFilter.trim() && row.sessions.some(s => !s.parentId) ? ui.iconButton({
+							key: "hub-ws-expand-" + id, icon: wsExpanded.has(id) ? "chevron-down" : "chevron-right", variant: "ghost", size: "small",
+							label: t(wsExpanded.has(id) ? "ws.collapse" : "ws.expand") + " — " + name,
+							onPress: () => {
+								if (wsExpanded.has(id)) wsExpanded.delete(id); else wsExpanded.add(id);
+								wsDialogRef.Refresh();
+							},
+						}) : null,
 						txt(name, {
 							size: 13,
 							weight: "semibold",
@@ -1337,6 +1387,7 @@ echo "updated $dir"`;
 								grow: 1,
 							}),
 						]),
+					txt(wsSummary(row.counts, false) + (row.updated ? " · " + clock(row.updated) : ""), { size: TYPE.meta, color: "text-muted", noWrap: true, truncate: true }),
 					txt(middlePath(row.directory, 72), {
 						size: TYPE.meta,
 						mono: true,
@@ -1376,19 +1427,20 @@ echo "updated $dir"`;
 			: ui.frame({ key: "hub-ws-branch-gutter-" + i, w: 18, h: "full", direction: "row", align: "center", border: line, borderWidth: 1, borderSides: [0, 0, 0, 1] }, [stub]);
 		return ui.row({ key: "hub-ws-branch-" + i, w: "full", gap: 0, align: "stretch", py: 7, shrink: true }, [
 			gutter,
-			ui.box({ key: "hub-ws-branch-node-" + i, grow: 1, minW: 0, shrink: true }, [workspaceRow(row)]),
+			ui.col({ key: "hub-ws-branch-node-" + i, grow: 1, minW: 0, shrink: true }, [workspaceRow(row), ...wsDetails(row)]),
 		]);
 	}
 
 	function workspaceTree(rows) {
 		const root = rows.find(wsIsRoot);
-		if (!root) return rows.map(workspaceRow);
+		if (!root) return rows.flatMap(row => [workspaceRow(row), ...wsDetails(row)]);
 		const kids = rows.filter((row) => row !== root);
-		if (!kids.length) return [workspaceRow(root)];
+		if (!kids.length) return [workspaceRow(root), ...wsDetails(root)];
 		const active = kids.some((row) => row.current);
 		const line = active ? "accent" : "border-strong";
 		return [
 			workspaceRow(root),
+			...wsDetails(root),
 			ui.col({ key: "hub-ws-tree", w: "full", gap: 0, shrink: true }, kids.map((row, i) => workspaceBranch(row, i, i === kids.length - 1, line))),
 		];
 	}
@@ -1509,7 +1561,7 @@ echo "updated $dir"`;
 		}
 		const { rows: all, hidden } = wsSnapshot;
 		const query = wsFilter.trim().toLowerCase();
-		const matched = query ? all.filter((row) => wsMatches(row, query)) : all;
+		const matched = query ? all.filter((row) => wsMatches(row, query) || row.sessions.some(s => wsTitleMatches(s, query))) : all;
 		const shown = matched.slice(0, FOLDER_LIMIT);
 		const list = shown.length
 			? ui.listbox({
@@ -1617,6 +1669,7 @@ echo "updated $dir"`;
 			copyPath(dir);
 			return;
 		}
+		wsExpanded.clear();
 		wsFilter = "";
 		if (wsSearch) {
 			try { wsSearch.SetText(""); } catch (_) {}
