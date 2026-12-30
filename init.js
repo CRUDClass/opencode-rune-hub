@@ -180,6 +180,7 @@ const STR = {
 		"ws.label": "Workspaces",
 		"ws.subtitle": "Main repo is the root. Pick a node to open a session.",
 		"ws.search": "Filter by name or path…",
+		"ws.retry": "Retry",
 		"ws.loading": "Checking workspaces…",
 		"ws.unavailable": "Session status unavailable",
 		"ws.children": "Counts include subagents",
@@ -356,6 +357,7 @@ const STR = {
 		"ws.label": "工作区",
 		"ws.subtitle": "以主仓库为根，选择一个节点打开会话。",
 		"ws.search": "按名称或路径筛选…",
+		"ws.retry": "重试",
 		"ws.loading": "正在确认工作区…",
 		"ws.unavailable": "会话状态暂不可用",
 		"ws.children": "计数含子代理",
@@ -1450,7 +1452,9 @@ echo "updated $dir"`;
 				async function check() {
 					for (const dir of queue) {
 						if (stopped || generation !== wsGeneration) return;
-						locations.set(dir, await wsLocation(dir, s.serverId));
+						const project = await wsLocation(dir, s.serverId);
+						if (stopped || generation !== wsGeneration) return;
+						locations.set(dir, project);
 					}
 				}
 				await Promise.all(Array.from({ length: Math.min(4, pending.length) }, check));
@@ -1493,8 +1497,17 @@ echo "updated $dir"`;
 	function renderWorkspaces() {
 		const state = wsOpen;
 		if (!state) return null;
-		const all = wsSnapshot.rows || [];
-		const hidden = wsSnapshot.hidden || 0;
+		if (wsSnapshot.phase !== "ready") {
+			const failed = wsSnapshot.phase === "unavailable";
+			return ui.frame({ key: "hub-ws-frame", w: "full", h: "full", focusReturn: "hub-bar-ws" }, [
+				ui.dialogHeader({ title: t("ws.label"), closeLabel: t("ws.close") }),
+				ui.col({ key: "hub-ws-state", grow: 1, gap: 10, align: "center", justify: "center" }, [
+					txt(t("ws." + wsSnapshot.phase), { size: TYPE.body, color: failed ? "status-danger" : "text-muted", help: wsSnapshot.error }),
+					failed ? ui.button({ key: "hub-ws-retry", text: t("ws.retry"), onPress: () => wsRefresh(true) }) : null,
+				]),
+			]);
+		}
+		const { rows: all, hidden } = wsSnapshot;
 		const query = wsFilter.trim().toLowerCase();
 		const matched = query ? all.filter((row) => wsMatches(row, query)) : all;
 		const shown = matched.slice(0, FOLDER_LIMIT);
@@ -1549,10 +1562,10 @@ echo "updated $dir"`;
 			}),
 			ui.divider({ key: "hub-ws-header-rule", shrink: false }),
 			ui.col({ key: "hub-ws-body", w: "full", grow: 1, minH: 0, gap: 10, px: 16, pt: 12, pb: 12 }, [
-				wsSnapshot.counts ? ui.col({ key: "hub-ws-summary", gap: 3, shrink: false }, [
+				ui.col({ key: "hub-ws-summary", gap: 3, shrink: false }, [
 					txt(wsName({ directory: wsSnapshot.canonical }) + " · " + t("ws.children"), { size: TYPE.meta, color: "text-muted", noWrap: true, truncate: true }),
 					txt(wsSummary(wsSnapshot.counts, true), { size: TYPE.body, weight: "medium", color: "text-strong" }),
-				]) : txt(t("ws." + wsSnapshot.phase), { size: TYPE.body, color: "text-muted" }),
+				]),
 				wsSearch
 					? ui.field({
 							key: "hub-ws-search",
@@ -1612,11 +1625,10 @@ echo "updated $dir"`;
 		wsDeleting = false;
 		wsOpen = { serverId: s.serverId, directory: dir };
 		wsCheckSeq++;
-		wsRefresh(true);
+		wsSnapshot = { phase: "loading" };
 		try {
 			dialogs.Open("hub-workspaces");
-			wsDialogRef.Refresh?.();
-
+			wsRefresh(true);
 			setTimeout(() => {
 				if (!wsOpen) return;
 				try { wsSearch?.Focus(); } catch (_) {}
