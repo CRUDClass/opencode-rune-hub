@@ -1324,20 +1324,22 @@ echo "updated $dir"`;
 		if (!opened) wsFocusRow(row);
 	}
 
+	function wsTopSessions(row, query) {
+		const folder = wsMatches(row, query);
+		const top = row.sessions.filter(s => !s.parentId && (folder || wsTitleMatches(s, query)));
+		const rank = { error: 0, "waiting-permission": 1, "waiting-question": 1, busy: 2, idle: 3, unknown: 4 };
+		return top.sort((a, b) => rank[a.status] - rank[b.status] || (b.updated || 0) - (a.updated || 0) || a.id.localeCompare(b.id));
+	}
+
 	function wsDetails(row) {
 		const seq = wsCheckSeq;
 		const query = wsFilter.trim().toLowerCase();
 		if (!query && !wsExpanded.has(wsKey(row))) return [];
-		const matchesFolder = wsMatches(row, query);
+		const top = wsTopSessions(row, query);
 		const kids = new Map();
-		const top = [];
 		for (const s of row.sessions) {
-			if (s.parentId) {
-				if (s.status !== "idle" && s.status !== "unknown") kids.set(s.parentId, (kids.get(s.parentId) || 0) + 1);
-			} else if (matchesFolder || wsTitleMatches(s, query)) top.push(s);
+			if (s.parentId && s.status !== "idle" && s.status !== "unknown") kids.set(s.parentId, (kids.get(s.parentId) || 0) + 1);
 		}
-		const rank = { error: 0, "waiting-permission": 1, "waiting-question": 1, busy: 2, idle: 3, unknown: 4 };
-		top.sort((a, b) => rank[a.status] - rank[b.status] || (b.updated || 0) - (a.updated || 0) || a.id.localeCompare(b.id));
 		const nodes = [];
 		let idle = 0;
 		for (const s of top) {
@@ -1667,12 +1669,10 @@ echo "updated $dir"`;
 							shrink: false,
 							onSubmit: (event) => {
 								const text = String((event && event.text) || query).trim().toLowerCase();
-								const first = (text ? all.filter((row) => wsMatches(row, text)) : all)[0];
-								if (first) wsPrimary(first)();
-								else {
-									const row = all.find(r => r.sessions.some(s => wsTitleMatches(s, text)));
-									if (row) wsJump(row, row.sessions.find(s => wsTitleMatches(s, text)), wsCheckSeq);
-								}
+								const first = all.find(row => wsMatches(row, text) || row.sessions.some(s => wsTitleMatches(s, text)));
+								if (!first) return;
+								if (wsMatches(first, text)) wsPrimary(first)();
+								else wsJump(first, wsTopSessions(first, text)[0], wsCheckSeq);
 							},
 						})
 					: null,
