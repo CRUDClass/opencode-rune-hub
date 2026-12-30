@@ -928,6 +928,13 @@ async function settle(rounds, stepMs) {
 	check("workspace title search Enter navigates to the first visible sorted session", calls.scrolled[selected]?.[0] === "history-4", JSON.stringify(calls.scrolled[selected]));
 	services.Sessions.List = listSessions;
 
+	const beforeSameScope = calls.locationChecks.length;
+	panelState = "open";
+	services.Sessions.RoutedChanged.Fire(session);
+	await settle(2);
+	panelState = previousPanelState;
+	check("workspace route within the same checkout reuses verified locations", calls.locationChecks.length === beforeSameScope, String(calls.locationChecks.length - beforeSameScope));
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
