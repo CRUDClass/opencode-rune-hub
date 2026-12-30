@@ -1474,17 +1474,16 @@ echo "updated $dir"`;
 	// the canonical checkout: worktrees share it, another repo with the same name does not.
 	async function wsLocation(directory, serverId) {
 		const path = "/api/location?location%5Bdirectory%5D=" + encodeURIComponent(directory);
-		let res;
 		try {
-			res = await server.RequestAsync("GET", path, undefined, { server: serverId });
+			const res = await server.RequestAsync("GET", path, undefined, { server: serverId });
+			if (res?.status === 404) return null;
+			if (!res?.ok || !res.json?.project?.canonical) throw new Error(res?.error || "Invalid location response, HTTP " + res?.status);
+			return res.json.project;
 		} catch (error) {
-			// 桌面宿主也会将已删除目录的 404 作为异常抛出。
+			// 部分宿主只在错误文本中给出目录的 HTTP 状态。
 			if (error?.status === 404 || /http status: 404$/.test(String(error))) return null;
 			throw error;
 		}
-		if (res?.status === 404) return null;
-		if (!res?.ok || !res.json) throw new Error(res?.error || "Location HTTP " + res?.status);
-		return res.json.project || {};
 	}
 
 	function wsPaint() {
