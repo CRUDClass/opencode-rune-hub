@@ -861,6 +861,34 @@ async function settle(rounds, stepMs) {
 	check("workspace session lists preserve expansion, search hidden titles, and cap active rows", mainReady && stillExpanded && searchReady && searchRetained && worktreeSessions === 50 && texts(wsRender()).includes("2 more sessions"), JSON.stringify({ mainReady, stillExpanded, searchReady, searchRetained, worktreeSessions }));
 	services.Sessions.List = listSessions;
 
+	const getTurns = services.Timeline.Turns, scroll = services.Timeline.ScrollToMessage;
+	const jumps = [];
+	services.Timeline.Turns = id => { jumps.push(["turns", id]); return timelineTurns; };
+	let jumpOk = true;
+	services.Timeline.ScrollToMessage = (id, anchor, opts) => {
+		jumps.push(["scroll", id, anchor, opts.highlight, !wsRender()]);
+		services.Sessions.RoutedChanged.Fire(worktreeA);
+		return jumpOk;
+	};
+	async function targetSession() {
+		await openWorkspaces();
+		wsEditor.SetText(worktreeA.title);
+		return wsNode("hub-ws-session-" + worktreeA.id)?.props.onPress;
+	}
+	const destination = await targetSession();
+	destination?.(); destination?.();
+	await settle(1);
+	const navigated = !wsRender() && JSON.stringify(jumps) === JSON.stringify([["turns", worktreeA.id], ["scroll", worktreeA.id, "msg_u2", true, true]]);
+	const fallbackBefore = calls.drafts.length, noticesBefore = calls.toasts.length;
+	jumpOk = false;
+	(await targetSession())?.();
+	await settle(1);
+	timelineTurns = [];
+	(await targetSession())?.();
+	await settle(1);
+	check("workspace jump closes before switching and falls back once per missing anchor", navigated && calls.drafts.length === fallbackBefore + 2 && calls.toasts.length === noticesBefore + 2 && jumps.filter(j => j[0] === "scroll").length === 2, JSON.stringify(jumps));
+	timelineTurns = defaultTurns; services.Timeline.Turns = getTurns; services.Timeline.ScrollToMessage = scroll;
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
