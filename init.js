@@ -1706,7 +1706,7 @@ echo "updated $dir"`;
 	const receipts = new Map();
 	const roundKids = new Map();
 
-	function harvestAssistantRow(s, m) {
+	function harvestAssistantRow(s, m, parentHint) {
 		if (!m || !m.id) return false;
 		const tk = m.tokens || {};
 		const tm = m.time || {};
@@ -1724,7 +1724,7 @@ echo "updated $dir"`;
 		const prior = receipts.get(m.id);
 		const fresh = !prior || prior.ms !== next.ms || prior.tok !== next.tok || prior.tools !== next.tools;
 		receipts.set(m.id, next);
-		const parent = m.parentID || m.parentId;
+		const parent = m.parentID || m.parentId || parentHint;
 		if (parent) {
 			let kids = roundKids.get(parent);
 			if (!kids) {
@@ -2046,7 +2046,11 @@ echo "updated $dir"`;
 					const apath = "/api/session/" + encodeURIComponent(s.id) + "/message?type=assistant&limit=30&order=desc";
 					const ares = await server.RequestAsync("GET", apath, undefined, s.serverId ? { server: s.serverId } : undefined);
 					const arows = (ares && ares.ok && ares.json && ares.json.data) || [];
-					for (const m of arows) harvestAssistantRow(s, m);
+					for (const m of arows) {
+						// Rounds are newest-first; the newest earlier request owns an unparented reply.
+						const round = out.find(r => r.ts && r.ts <= ((m.time && m.time.created) || 0));
+						harvestAssistantRow(s, m, round && round.id);
+					}
 				} catch (_) {}
 				if (out.length) entry.rounds = out.slice(0, 30);
 			} catch (_) {
