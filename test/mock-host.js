@@ -817,6 +817,26 @@ async function settle(rounds, stepMs) {
 	check("workspace snapshot gates counts, scopes child work and coalesces removal events", pendingCounts && wsReady && wsReads === 1 && calls.locationChecks.length === checksBeforeStorm && wsBar().props.help?.includes("Attention 0 · Errors 0 · Waiting 0 · Running 1"), JSON.stringify({ pendingCounts, wsReady, wsReads, help: wsBar().props.help }));
 	services.Sessions.List = listSessions;
 
+	const failedList = () => { throw new Error("mock session read failed"); };
+	services.Sessions.List = failedList;
+	await openWorkspaces();
+	const retry = wsNode("hub-ws-retry");
+	const failedState = texts(wsBar()).includes("?") && texts(wsRender()).includes("Session status unavailable") && !wsNode("hub-ws-summary") && !wsNode("hub-ws-empty");
+	services.Sessions.List = listSessions;
+	retry?.props.onPress();
+	await settle(2);
+	const recovered = !!wsNode("hub-ws-summary");
+	let finishOld;
+	services.Server.RequestAsync = (...args) => args[1].startsWith("/api/location?") && !finishOld
+		? new Promise(resolve => { finishOld = () => resolve({ ok: false, status: 500 }); }) : request(...args);
+	chip.props.onPress();
+	await settle(1);
+	services.Server.RequestAsync = request;
+	await openWorkspaces();
+	finishOld();
+	await settle(1);
+	check("workspace retry replaces unavailable state and ignores a late location failure", failedState && recovered && !!wsNode("hub-ws-summary") && wsRows(wsRender()).length === 3, JSON.stringify({ failedState, recovered }));
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
