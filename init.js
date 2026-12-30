@@ -185,6 +185,7 @@ const STR = {
 		"ws.expand": "Expand sessions",
 		"ws.collapse": "Collapse sessions",
 		"ws.untitled": "Untitled session",
+		"ws.noAnchor": "Couldn't locate the user turn; opening its workspace",
 		"ws.loading": "Checking workspaces…",
 		"ws.unavailable": "Session status unavailable",
 		"ws.children": "Counts include subagents",
@@ -366,6 +367,7 @@ const STR = {
 		"ws.expand": "展开会话",
 		"ws.collapse": "收起会话",
 		"ws.untitled": "未命名会话",
+		"ws.noAnchor": "无法定位到具体轮次，打开所在工作区",
 		"ws.loading": "正在确认工作区…",
 		"ws.unavailable": "会话状态暂不可用",
 		"ws.children": "计数含子代理",
@@ -1196,6 +1198,10 @@ echo "updated $dir"`;
 
 	function wsOpenRow(row) {
 		closeWorkspaces();
+		wsFocusRow(row);
+	}
+
+	function wsFocusRow(row) {
 		if (row.tabId) {
 			later(() => {
 				try { tabs.Focus(row.tabId); } catch (_) {}
@@ -1294,7 +1300,25 @@ echo "updated $dir"`;
 		});
 	}
 
+	function wsJump(row, session, seq) {
+		if (!wsOpen || wsCheckSeq !== seq) return;
+		let anchor;
+		try {
+			anchor = timeline.Turns(session.id).slice().reverse().find(turn => turn.role === "user" && turn.messageId);
+		} catch (error) {
+			console.error("[hub] workspace session timeline unavailable", error);
+		}
+		closeWorkspaces();
+		try {
+			if (anchor && timeline.ScrollToMessage(session.id, anchor.messageId, { highlight: true })) return;
+		} catch (error) {
+			console.error("[hub] workspace session navigation failed", error);
+		}
+		toast?.Show({ title: t("ws.noAnchor"), description: row.directory });
+		wsFocusRow(row);
+	}
 	function wsDetails(row) {
+		const seq = wsCheckSeq;
 		const query = wsFilter.trim().toLowerCase();
 		if (!query && !wsExpanded.has(wsKey(row))) return [];
 		const matchesFolder = wsMatches(row, query);
@@ -1314,7 +1338,7 @@ echo "updated $dir"`;
 			if (!query && s.status === "idle" && ++idle > 3) continue;
 			const activeKids = kids.get(s.id) || 0;
 			const label = [s.title || t("ws.untitled"), t("status." + s.status), s.updated ? clock(s.updated) : "", activeKids ? (lang() === "zh" ? activeKids + " 个活跃子代理" : activeKids + (activeKids === 1 ? " active subagent" : " active subagents")) : ""].filter(Boolean).join(" · ");
-			nodes.push(ui.row({ key: "hub-ws-session-" + s.id, w: "full", px: 12, py: 4, gap: 6, align: "center", label }, [
+			nodes.push(ui.row({ key: "hub-ws-session-" + s.id, w: "full", px: 12, py: 4, gap: 6, align: "center", label, focusable: true, cursor: "pointer", hover: "surface-hover", onPress: () => wsJump(row, s, seq) }, [
 				dot(STATUS[s.status]?.color || "text-muted"),
 				txt(label, { size: TYPE.meta, noWrap: true, truncate: true, minW: 0, shrink: true, help: label }),
 			]));
@@ -1632,6 +1656,10 @@ echo "updated $dir"`;
 								const text = String((event && event.text) || query).trim().toLowerCase();
 								const first = (text ? all.filter((row) => wsMatches(row, text)) : all)[0];
 								if (first) wsPrimary(first)();
+								else {
+									const row = all.find(r => r.sessions.some(s => wsTitleMatches(s, text)));
+									if (row) wsJump(row, row.sessions.find(s => wsTitleMatches(s, text)), wsCheckSeq);
+								}
 							},
 						})
 					: null,

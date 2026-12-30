@@ -862,6 +862,8 @@ async function settle(rounds, stepMs) {
 	services.Sessions.List = listSessions;
 
 	const getTurns = services.Timeline.Turns, scroll = services.Timeline.ScrollToMessage;
+	// Routing an already-open Hub panel must not exercise the separate startup test.
+	const previousPanelState = panelState; panelState = "open";
 	const jumps = [];
 	services.Timeline.Turns = id => { jumps.push(["turns", id]); return timelineTurns; };
 	let jumpOk = true;
@@ -887,6 +889,7 @@ async function settle(rounds, stepMs) {
 	(await targetSession())?.();
 	await settle(1);
 	check("workspace jump closes before switching and falls back once per missing anchor", navigated && calls.drafts.length === fallbackBefore + 2 && calls.toasts.length === noticesBefore + 2 && jumps.filter(j => j[0] === "scroll").length === 2, JSON.stringify(jumps));
+	panelState = previousPanelState;
 	timelineTurns = defaultTurns; services.Timeline.Turns = getTurns; services.Timeline.ScrollToMessage = scroll;
 
 	const realDirectory = session.directory;
