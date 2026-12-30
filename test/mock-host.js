@@ -783,6 +783,40 @@ async function settle(rounds, stepMs) {
 	check("cancelling delete keeps the worktree", calls.worktreeDeletes.length === beforeCancelDelete && !!wsSpec.render(viewStub(), {}), JSON.stringify(calls.worktreeDeletes.slice(beforeCancelDelete)));
 	confirmResult = true;
 
+	// A full snapshot counts child work without mixing servers or trusting stale project IDs.
+	const listSessions = services.Sessions.List;
+	const wsOriginal = listSessions();
+	const wsExtra = [errorSession, waitSession,
+		{ ...worktreeA, id: "question", status: "waiting-question", busy: true },
+		{ ...worktreeB, id: "runner", parentId: worktreeB.id, busy: true },
+		{ ...session, id: "unknown", busy: false, status: undefined },
+		{ ...errorSession, id: "foreign", serverId: "remote" },
+		{ ...otherRepoSession, id: "outside", status: "error" }];
+	let wsReads = 0;
+	services.Sessions.List = () => { wsReads++; return wsOriginal.concat(wsExtra); };
+	const wsBar = () => findNode(barSpec.render(null, { sessionId: session.id, width: 300 }), n => n.props?.key === "hub-bar-ws");
+	const wsRender = () => wsSpec.render(viewStub(), {});
+	const wsNode = key => findNode(wsRender(), n => n.props?.key === key);
+	let releaseLocation;
+	const request = services.Server.RequestAsync;
+	services.Server.RequestAsync = (...args) => args[1].startsWith("/api/location?") && !releaseLocation
+		? new Promise(resolve => { releaseLocation = () => resolve(request(...args)); }) : request(...args);
+	chip.props.onPress();
+	await settle(1);
+	const pendingCounts = !findNode(wsBar(), n => n.props?.key === "hub-ws-badge") && !wsNode("hub-ws-summary");
+	releaseLocation?.();
+	await settle(2);
+	services.Server.RequestAsync = request;
+	const wsSummary = "Attention 3 · Errors 1 · Waiting 2 · Running 2";
+	const wsReady = texts(wsBar()).includes("● 3") && wsBar().props.label?.includes(wsSummary) && texts(wsRender()).includes(wsSummary);
+	wsExtra.length = 0;
+	wsReads = 0;
+	const checksBeforeStorm = calls.locationChecks.length;
+	for (let i = 0; i < 10; i++) services.Sessions.Changed.Fire(worktreeB);
+	await settle(2);
+	check("workspace snapshot gates counts, scopes child work and coalesces removal events", pendingCounts && wsReady && wsReads === 1 && calls.locationChecks.length === checksBeforeStorm && wsBar().props.help?.includes("Attention 0 · Errors 0 · Waiting 0 · Running 1"), JSON.stringify({ pendingCounts, wsReady, wsReads, help: wsBar().props.help }));
+	services.Sessions.List = listSessions;
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
