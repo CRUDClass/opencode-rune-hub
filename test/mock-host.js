@@ -920,6 +920,14 @@ async function settle(rounds, stepMs) {
 	delete services.Tabs.Open;
 	timelineTurns = defaultTurns;
 
+	services.Sessions.List = () => [...wsOriginal, ...history];
+	await openWorkspaces();
+	wsEditor.SetText("old history");
+	const selected = calls.scrolled.length;
+	findNode(wsRender(), n => n.props?.onSubmit)?.props.onSubmit({ text: "old history" });
+	check("workspace title search Enter navigates to the first visible sorted session", calls.scrolled[selected]?.[0] === "history-4", JSON.stringify(calls.scrolled[selected]));
+	services.Sessions.List = listSessions;
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
