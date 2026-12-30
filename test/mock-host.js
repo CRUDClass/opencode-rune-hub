@@ -888,18 +888,20 @@ async function settle(rounds, stepMs) {
 		wsEditor.SetText(worktreeA.title);
 		return wsNode("hub-ws-session-" + worktreeA.id)?.props.onPress;
 	}
-	const destination = await targetSession();
+	const currentTarget = async () => { routed = session; const press = await targetSession(); routed = worktreeA; return press; };
+	const destination = await currentTarget();
 	destination?.(); destination?.();
 	await settle(1);
 	const navigated = !wsRender() && JSON.stringify(jumps) === JSON.stringify([["turns", worktreeA.id], ["scroll", worktreeA.id, "msg_u2", true, true]]);
 	const fallbackBefore = calls.drafts.length, noticesBefore = calls.toasts.length;
 	jumpOk = false;
-	(await targetSession())?.();
+	(await currentTarget())?.();
 	await settle(1);
 	timelineTurns = [];
-	(await targetSession())?.();
+	(await currentTarget())?.();
 	await settle(1);
-	check("workspace jump closes before switching and falls back once per missing anchor", navigated && calls.drafts.length === fallbackBefore + 2 && calls.toasts.length === noticesBefore + 2 && jumps.filter(j => j[0] === "scroll").length === 2, JSON.stringify(jumps));
+	check("workspace jump closes before switching and falls back once per missing anchor", navigated && calls.drafts.length === fallbackBefore && calls.toasts.length === noticesBefore + 2 && jumps.filter(j => j[0] === "scroll").length === 2, JSON.stringify(jumps));
+	routed = session;
 	panelState = previousPanelState;
 	timelineTurns = defaultTurns; services.Timeline.Turns = getTurns; services.Timeline.ScrollToMessage = scroll;
 
@@ -924,19 +926,28 @@ async function settle(rounds, stepMs) {
 	const tabOpens = [];
 	services.Tabs.Open = spec => { tabOpens.push(spec); return "target-tab"; };
 	timelineTurns = [];
-	const beforeCold = calls.drafts.length, coldNotices = calls.toasts.length;
+	panelState = "open";
+	const beforeCold = calls.drafts.length, coldNotices = calls.toasts.length, priorScrolls = calls.scrolled.length;
 	(await targetSession())?.();
-	await settle(1);
-	check("workspace cold timeline opens the selected session instead of an empty draft", tabOpens.length === 1 && tabOpens[0].sessionId === worktreeA.id && tabOpens[0].server === worktreeA.serverId && !wsRender() && calls.drafts.length === beforeCold && calls.toasts.length === coldNotices + 1, JSON.stringify(tabOpens));
-	delete services.Tabs.Open;
+	services.Timeline.Changed.Fire();
+	const untouched = calls.scrolled.length === priorScrolls;
+	routed = worktreeA;
+	services.Sessions.RoutedChanged.Fire(routed);
 	timelineTurns = defaultTurns;
+	services.Timeline.Changed.Fire(); services.Timeline.Changed.Fire();
+	const landed = calls.scrolled[priorScrolls];
+	check("cold session highlights once only after its route and turns arrive", untouched && tabOpens.length === 1 && tabOpens[0].server === worktreeA.serverId && tabOpens[0].sessionId === worktreeA.id && !wsRender() && calls.drafts.length === beforeCold && calls.toasts.length === coldNotices && calls.scrolled.length === priorScrolls + 1 && landed[0] === worktreeA.id && landed[1] === "msg_u2" && landed[2].highlight, JSON.stringify({ tabOpens, landed }));
+	panelState = previousPanelState; routed = session;
+	delete services.Tabs.Open;
 
 	services.Sessions.List = () => [...wsOriginal, ...history];
 	await openWorkspaces();
 	wsEditor.SetText("old history");
 	const selected = calls.scrolled.length;
+	services.Tabs.Open = spec => { routed = history.find(s => s.id === spec.sessionId); return "history-tab"; };
 	findNode(wsRender(), n => n.props?.onSubmit)?.props.onSubmit({ text: "old history" });
 	check("workspace title search Enter navigates to the first visible sorted session", calls.scrolled[selected]?.[0] === "history-4", JSON.stringify(calls.scrolled[selected]));
+	delete services.Tabs.Open; routed = session;
 	services.Sessions.List = listSessions;
 
 	const beforeSameScope = calls.locationChecks.length;
