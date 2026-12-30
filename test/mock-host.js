@@ -823,7 +823,7 @@ async function settle(rounds, stepMs) {
 	const hadError = wsBar().props.help.includes("Errors 1");
 	wsExtra.pop();
 	wsReads = 0;
-	deletedEvent.Fire({ type: "session.deleted", serverId: session.serverId, data: { sessionID: errorSession.id } });
+	deletedEvent.Fire({ type: "session.deleted", serverId: "local-service-key", data: { sessionID: errorSession.id } });
 	await settle(1);
 	check("official deletion event removes counts without a Sessions.Changed", hadError && wsReads === 1 && wsBar().props.help.includes("Errors 0"), wsReads);
 	services.Sessions.List = listSessions;
