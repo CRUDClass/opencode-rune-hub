@@ -4,6 +4,9 @@ Run `npm test` from the repository root. Tests use temporary directories and a l
 
 | Regression | Failing test commit | Fix |
 | --- | --- | --- |
+| Assistant without parentID loses its round receipt | d88e06e | a2a6505 |
+| Oldest displayed request is beyond the first assistant page | 8803101 | 17b9179 |
+| Oldest displayed request is beyond eight assistant pages | 04a82fb | ac2ce9c |
 | Installer follows symlinks or accepts unrelated data | 879656f | 80941af |
 | No route keeps the power lock | ad350f5 | b30d4f9 |
 | Automatic update ignores SHA-512 | eecd336 | 4028de1 |
