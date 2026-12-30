@@ -235,9 +235,9 @@ const manyUserRows = Array.from({ length: 60 }, (_, i) => {
 	const n = 60 - i;
 	return { id: "msg_m" + n, type: "user", text: "request " + n, time: { created: t0 + n * 1000 } };
 });
-// 30 newer replies fill the first page; the oldest displayed request needs page two.
-const manyAssistantRows = Array.from({ length: 31 }, (_, i) => {
-	const created = t0 + (i < 30 ? 60030 - i : 31000);
+// 240 newer replies fill eight pages; the oldest displayed request needs page nine.
+const manyAssistantRows = Array.from({ length: 241 }, (_, i) => {
+	const created = t0 + (i < 240 ? 60240 - i : 31000);
 	return {
 		id: "msg_ma" + i,
 		type: "assistant",
@@ -326,9 +326,11 @@ const services = {
 			if (url.includes("type=assistant")) {
 				if (url.includes("/ses_many/")) {
 					const query = new URLSearchParams(url.split("?")[1]);
-					if (!query.has("cursor")) return { ok: true, json: { data: manyAssistantRows.slice(0, 30), cursor: { previous: null, next: "older+assistant=" } } };
-					if (query.has("order") || query.get("cursor") !== "older+assistant=") return { ok: false, status: 400 };
-					return { ok: true, json: { data: manyAssistantRows.slice(30), cursor: { previous: "newer", next: null } } };
+					const cursor = query.get("cursor");
+					const start = cursor === null ? 0 : Number(cursor);
+					if ((cursor !== null && query.has("order")) || !Number.isInteger(start) || start < 0 || start % 30) return { ok: false, status: 400 };
+					const next = start + 30 < manyAssistantRows.length ? String(start + 30) : null;
+					return { ok: true, json: { data: manyAssistantRows.slice(start, start + 30), cursor: { previous: null, next } } };
 				}
 				return { ok: true, json: { data: assistantRows } };
 			}
