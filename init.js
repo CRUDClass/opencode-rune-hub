@@ -4583,6 +4583,9 @@ echo "updated $dir"`;
 		} catch (_) {}
 	}
 
+	server.OnEvent("session.deleted", { server: "*" }).Connect(event => {
+		if (event.type === "session.deleted" && event.serverId === sessions.Routed()?.serverId) wsSchedule();
+	});
 	try {
 		sessions.Changed.Connect((session) => {
 			watchSession(session);
