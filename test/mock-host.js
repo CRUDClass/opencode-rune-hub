@@ -910,6 +910,16 @@ async function settle(rounds, stepMs) {
 	check("workspace handles 404 encoded in a host error response", !!wsNode("hub-ws-summary") && texts(wsRender()).includes("1 missing folder hidden"), texts(wsRender()).slice(0, 160));
 	services.Server.RequestAsync = request;
 
+	const tabOpens = [];
+	services.Tabs.Open = spec => { tabOpens.push(spec); return "target-tab"; };
+	timelineTurns = [];
+	const beforeCold = calls.drafts.length, coldNotices = calls.toasts.length;
+	(await targetSession())?.();
+	await settle(1);
+	check("workspace cold timeline opens the selected session instead of an empty draft", tabOpens.length === 1 && tabOpens[0].sessionId === worktreeA.id && tabOpens[0].server === worktreeA.serverId && !wsRender() && calls.drafts.length === beforeCold && calls.toasts.length === coldNotices + 1, JSON.stringify(tabOpens));
+	delete services.Tabs.Open;
+	timelineTurns = defaultTurns;
+
 	const realDirectory = session.directory;
 	session.directory = "";
 	composerDir = "/tmp/draft-folder";
