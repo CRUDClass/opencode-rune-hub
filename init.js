@@ -180,6 +180,9 @@ const STR = {
 		"ws.label": "Workspaces",
 		"ws.subtitle": "Main repo is the root. Pick a node to open a session.",
 		"ws.search": "Filter by name or path…",
+		"ws.loading": "Checking workspaces…",
+		"ws.unavailable": "Session status unavailable",
+		"ws.children": "Counts include subagents",
 		"ws.section": "Workspace graph",
 		"ws.matches": "Matching nodes",
 		"ws.current": "Current workspace",
@@ -353,6 +356,9 @@ const STR = {
 		"ws.label": "工作区",
 		"ws.subtitle": "以主仓库为根，选择一个节点打开会话。",
 		"ws.search": "按名称或路径筛选…",
+		"ws.loading": "正在确认工作区…",
+		"ws.unavailable": "会话状态暂不可用",
+		"ws.children": "计数含子代理",
 		"ws.section": "工作区节点图",
 		"ws.matches": "匹配节点",
 		"ws.current": "当前工作区",
@@ -1019,40 +1025,44 @@ echo "updated $dir"`;
 		"avatar-red", "avatar-pink", "avatar-blue", "avatar-purple",
 	];
 
-	function knownFolders(serverId, directory, projectId) {
+	function wsStatus(s) {
+		if (s.status === "error" || s.status === "waiting-permission" || s.status === "waiting-question") return s.status;
+		if (s.busy || s.status === "busy") return "busy";
+		return s.status === "idle" ? "idle" : "unknown";
+	}
+
+	function wsCounts() {
+		return { errors: 0, waiting: 0, running: 0 };
+	}
+
+	function wsSummary(counts, total) {
+		const { errors, waiting, running } = counts;
+		if (lang() === "zh") return (total ? "需关注 " + (errors + waiting) + " · " : "") + "异常 " + errors + " · 待处理 " + waiting + " · 运行中 " + running;
+		return (total ? "Attention " + (errors + waiting) + " · " : "") + "Errors " + errors + " · Waiting " + waiting + " · Running " + running;
+	}
+
+	function wsCandidates(state) {
 		const map = new Map();
-		function add(server, dir, project) {
-			if (!dir) return null;
-			const key = String(server || "") + "\u0000" + dir;
-			let row = map.get(key);
-			if (!row) {
-				row = { server: String(server || ""), directory: String(dir), projectId: project || null, updated: 0, tabId: null, current: false };
-				map.set(key, row);
-			}
-			if (!row.projectId && project) row.projectId = project;
-			return row;
+		function add(directory) {
+			const dir = wsNormalizedDir(directory);
+			if (!map.has(dir)) map.set(dir, { server: state.serverId, directory: dir, updated: 0, sessions: [], counts: wsCounts() });
+			return map.get(dir);
 		}
-		let all = [];
-		try {
-			all = sessions.List({ server: "*" }) || [];
-		} catch (_) {}
-		for (const s of all) {
-			const row = add(s.serverId, s.directory, s.projectId);
-			if (!row) continue;
-			const updated = Number(s.updated) || 0;
-			if (updated > row.updated) row.updated = updated;
+		add(state.directory).current = true;
+		for (const s of sessions.List({ server: "*" })) {
+			if (s.serverId !== state.serverId || !s.directory) continue;
+			const row = add(s.directory);
+			row.updated = Math.max(row.updated, Number(s.updated) || 0);
+			const status = wsStatus(s);
+			row.sessions.push({ id: s.id, title: s.title, parentId: s.parentId, updated: s.updated, status });
+			if (status === "error") row.counts.errors++;
+			else if (status === "waiting-permission" || status === "waiting-question") row.counts.waiting++;
+			else if (status === "busy") row.counts.running++;
 		}
-		let open = [];
-		try {
-			open = (tabs && tabs.List()) || [];
-		} catch (_) {}
-		for (const tab of open) {
-			const row = add(tab.server, tab.directory, null);
-			if (row && !row.tabId) row.tabId = tab.id || null;
+		for (const tab of tabs ? tabs.List() : []) {
+			if (tab.server === state.serverId && tab.directory) add(tab.directory).tabId ||= tab.id;
 		}
-		const here = add(serverId, directory, projectId);
-		if (here) here.current = true;
-		return Array.from(map.values());
+		return map;
 	}
 
 	function copyPath(path) {
@@ -1076,22 +1086,19 @@ echo "updated $dir"`;
 		}
 	}
 
-	// A stored projectId can be stale after a repo moves or forks, so it is not an identity.
-	// Every same-server folder is a candidate; the location resolver below keeps only those
-	// whose canonical checkout is the current one.
-	function workspaceRows(serverId, directory) {
-		const rows = knownFolders(serverId, directory, null).filter((row) => !serverId || row.server === serverId);
-		return rows.sort((a, b) => (b.current ? 1 : 0) - (a.current ? 1 : 0) || b.updated - a.updated);
-	}
+
 
 	let wsOpen = null;
 	let wsDialogRef = null;
 	let wsFilter = "";
 	let wsSearch = null;
-	let wsAllowed = new Set();
-	let wsMissing = new Set();
-	let wsCanonical = "";
-	let wsProjectId = "";
+	let wsSnapshot = { phase: "loading" };
+	let wsScope = "";
+	let wsLocations = new Map();
+	let wsGeneration = 0;
+	let wsQueued = false;
+	let wsReading = false;
+	let wsDirty = false;
 	let wsCheckSeq = 0;
 	try {
 		if (typeof ctx.CreateEditor === "function") {
@@ -1144,18 +1151,9 @@ echo "updated $dir"`;
 	}
 
 	function wsIsRoot(row) {
-		return !!wsCanonical && wsSamePath(row.directory, wsCanonical);
+		return wsSamePath(row.directory, wsSnapshot.canonical);
 	}
 
-	// Same-server session/tab folders plus the canonical checkout reported by the location
-	// resolver. The latter is always drawn first as the graph's root, even with no session.
-	function wsCandidates(state) {
-		const rows = workspaceRows(state.serverId, state.directory);
-		if (wsCanonical && !rows.some((row) => wsSamePath(row.directory, wsCanonical))) {
-			rows.push({ server: state.serverId, directory: wsCanonical, updated: 0, tabId: null, current: wsSamePath(wsCanonical, state.directory) });
-		}
-		return rows.sort((a, b) => (Number(wsIsRoot(b)) - Number(wsIsRoot(a))) || (Number(b.current) - Number(a.current)) || ((b.updated || 0) - (a.updated || 0)));
-	}
 
 	function wsCount(shown, total) {
 		if (lang() === "zh") return shown === total ? shown + " 个工作区" : shown + " / " + total + " 个工作区";
@@ -1265,8 +1263,9 @@ echo "updated $dir"`;
 
 	function wsDeleteNow(row) {
 		const state = wsOpen;
+		const wsProjectId = wsSnapshot.projectId;
 		if (!state || !wsProjectId) return;
-		const key = wsKey(row);
+		const scope = wsScope;
 		task.spawn(async () => {
 			let res = null;
 			try {
@@ -1276,9 +1275,10 @@ echo "updated $dir"`;
 				try { toast.Show({ title: t("ws.deleteFailed"), description: String((res && (res.error || res.text)) || "") }); } catch (_) {}
 				return;
 			}
-			wsAllowed.delete(key);
-			wsMissing.add(key);
-			try { wsDialogRef?.Refresh?.(); } catch (_) {}
+			if (wsScope === scope) {
+				wsLocations.set(row.directory, null);
+				wsSchedule();
+			}
 			try { toast.Show({ title: t("ws.deleted"), description: row.directory }); } catch (_) {}
 		});
 	}
@@ -1394,47 +1394,95 @@ echo "updated $dir"`;
 	// Ask the host's own location resolver, the same check OpenDraft will make, instead of
 	// trusting a session's stored projectId. It proves the directory is still there and names
 	// the canonical checkout: worktrees share it, another repo with the same name does not.
-	function wsLocation(directory, serverId) {
-		try {
-			const path = "/api/location?location%5Bdirectory%5D=" + encodeURIComponent(directory);
-			return Promise.resolve(server.RequestAsync("GET", path, undefined, serverId ? { server: serverId } : undefined));
-		} catch (_) {
-			return Promise.resolve(null);
-		}
+	async function wsLocation(directory, serverId) {
+		const path = "/api/location?location%5Bdirectory%5D=" + encodeURIComponent(directory);
+		const res = await server.RequestAsync("GET", path, undefined, { server: serverId });
+		if (res?.status === 404) return null;
+		if (!res?.ok || !res.json) throw new Error(res?.error || "Location HTTP " + res?.status);
+		return res.json.project || {};
 	}
 
-	function wsCheckFolders(seq) {
-		const state = wsOpen;
-		if (!state) return;
-		task.spawn(async () => {
-			let here = null;
-			try { here = await wsLocation(state.directory, state.serverId); } catch (_) {}
-			if (seq !== wsCheckSeq) return;
-			const canonical = here && here.ok && here.json && here.json.project ? String(here.json.project.canonical || "") : "";
-			wsCanonical = canonical;
-			wsProjectId = here && here.ok && here.json && here.json.project ? String(here.json.project.id || "") : "";
-			const rows = wsCandidates(state).filter((row) => !row.current);
-			let left = rows.length;
-			if (!left) return;
-			for (const row of rows) {
-				const key = wsKey(row);
-				task.spawn(async () => {
-					let res = null;
-					try { res = await wsLocation(row.directory, row.server || state.serverId); } catch (_) {}
-					if (seq !== wsCheckSeq) return;
-					left--;
-					if (res && res.ok) {
-						const project = res.json && res.json.project;
-						if (canonical && project && String(project.canonical || "") === canonical) wsAllowed.add(key);
-					} else if (res && res.status === 404) {
-						wsMissing.add(key);
-					}
-					if (left === 0) {
-						try { wsDialogRef?.Refresh?.(); } catch (_) {}
-					}
-				});
-			}
+	function wsPaint() {
+		bar?.Refresh();
+		if (wsOpen) wsDialogRef?.Refresh();
+	}
+
+	function wsSchedule() {
+		if (stopped || wsQueued) return;
+		wsQueued = true;
+		Promise.resolve().then(() => {
+			wsQueued = false;
+			if (!stopped) wsRefresh();
 		});
+	}
+
+	// 只复用当前项目的目录核验结果；每次打开弹窗重新核验，不缓存会话增量。
+	async function wsRefresh(force = false) {
+		if (stopped) return;
+		if (!force && wsReading) {
+			wsDirty = true;
+			return;
+		}
+		const generation = ++wsGeneration;
+		wsReading = true;
+		wsDirty = false;
+		try {
+			const s = sessions.Routed();
+			const directory = s?.directory || composerDirectory();
+			if (!s?.serverId || !directory || !conf().showWorkspace || !conf().showBar) {
+				wsSnapshot = { phase: "unavailable" };
+				wsScope = "";
+				if (wsOpen) closeWorkspaces();
+				return;
+			}
+			const scope = JSON.stringify([s.serverId, s.projectId, directory]);
+			if (wsOpen && (wsOpen.serverId !== s.serverId || wsOpen.directory !== directory)) closeWorkspaces();
+			if (force || scope !== wsScope) wsLocations = new Map();
+			wsScope = scope;
+			const locations = wsLocations;
+			const rows = wsCandidates({ serverId: s.serverId, directory });
+			const pending = [...rows.keys()].filter(dir => !locations.has(dir));
+			if (pending.length) {
+				wsSnapshot = { phase: "loading" };
+				wsPaint();
+				// 限制首次核验的并发，避免一个窗口同时请求所有历史目录。
+				const queue = pending.values();
+				async function check() {
+					for (const dir of queue) {
+						if (stopped || generation !== wsGeneration) return;
+						locations.set(dir, await wsLocation(dir, s.serverId));
+					}
+				}
+				await Promise.all(Array.from({ length: Math.min(4, pending.length) }, check));
+				if (stopped || generation !== wsGeneration || wsDirty) return;
+			}
+			const project = locations.get(wsNormalizedDir(directory));
+			const canonical = wsNormalizedDir(project?.canonical);
+			if (!canonical) throw new Error("No canonical workspace");
+			const allowed = [];
+			const counts = wsCounts();
+			let hidden = 0;
+			for (const [dir, row] of rows) {
+				const location = locations.get(dir);
+				if (!location) hidden++;
+				if (!wsSamePath(location?.canonical, canonical)) continue;
+				for (const key of Object.keys(counts)) counts[key] += row.counts[key];
+				allowed.push(row);
+			}
+			if (!rows.has(canonical)) allowed.push({ server: s.serverId, directory: canonical, sessions: [], updated: 0, counts: wsCounts() });
+			wsSnapshot = { phase: "ready", canonical, projectId: project.id, rows: allowed, counts, hidden };
+			allowed.sort((a, b) => Number(wsIsRoot(b)) - Number(wsIsRoot(a)) || Number(!!b.current) - Number(!!a.current) || b.updated - a.updated);
+		} catch (error) {
+			if (stopped || generation !== wsGeneration) return;
+			console.error("[hub] workspace status unavailable", error);
+			wsSnapshot = { phase: "unavailable", error: String(error) };
+		} finally {
+			if (!stopped && generation === wsGeneration) {
+				wsReading = false;
+				if (wsDirty) wsSchedule();
+				else wsPaint();
+			}
+		}
 	}
 
 	function wsHiddenText(n) {
@@ -1445,9 +1493,8 @@ echo "updated $dir"`;
 	function renderWorkspaces() {
 		const state = wsOpen;
 		if (!state) return null;
-		const candidates = wsCandidates(state);
-		const all = candidates.filter((row) => row.current || wsAllowed.has(wsKey(row)));
-		const hidden = candidates.filter((row) => wsMissing.has(wsKey(row))).length;
+		const all = wsSnapshot.rows || [];
+		const hidden = wsSnapshot.hidden || 0;
 		const query = wsFilter.trim().toLowerCase();
 		const matched = query ? all.filter((row) => wsMatches(row, query)) : all;
 		const shown = matched.slice(0, FOLDER_LIMIT);
@@ -1502,6 +1549,10 @@ echo "updated $dir"`;
 			}),
 			ui.divider({ key: "hub-ws-header-rule", shrink: false }),
 			ui.col({ key: "hub-ws-body", w: "full", grow: 1, minH: 0, gap: 10, px: 16, pt: 12, pb: 12 }, [
+				wsSnapshot.counts ? ui.col({ key: "hub-ws-summary", gap: 3, shrink: false }, [
+					txt(wsName({ directory: wsSnapshot.canonical }) + " · " + t("ws.children"), { size: TYPE.meta, color: "text-muted", noWrap: true, truncate: true }),
+					txt(wsSummary(wsSnapshot.counts, true), { size: TYPE.body, weight: "medium", color: "text-strong" }),
+				]) : txt(t("ws." + wsSnapshot.phase), { size: TYPE.body, color: "text-muted" }),
 				wsSearch
 					? ui.field({
 							key: "hub-ws-search",
@@ -1557,17 +1608,15 @@ echo "updated $dir"`;
 		if (wsSearch) {
 			try { wsSearch.SetText(""); } catch (_) {}
 		}
-		wsAllowed = new Set();
-		wsMissing = new Set();
-		wsCanonical = "";
-		wsProjectId = "";
+
 		wsDeleting = false;
 		wsOpen = { serverId: s.serverId, directory: dir };
-		const seq = ++wsCheckSeq;
+		wsCheckSeq++;
+		wsRefresh(true);
 		try {
 			dialogs.Open("hub-workspaces");
 			wsDialogRef.Refresh?.();
-			wsCheckFolders(seq);
+
 			setTimeout(() => {
 				if (!wsOpen) return;
 				try { wsSearch?.Focus(); } catch (_) {}
@@ -1579,8 +1628,12 @@ echo "updated $dir"`;
 	}
 
 	function workspaceChip(s, dir) {
+		const { phase, counts } = wsSnapshot;
+		const summary = counts ? wsSummary(counts, true) : t("ws." + phase);
+		const attention = counts ? counts.errors + counts.waiting : 0;
+		const badge = phase === "unavailable" ? "?" : attention ? "● " + attention : counts?.running ? String(counts.running) : "";
 		return ui.row(
-			{ key: "hub-bar-ws", gap: 4, align: "center", px: 5, py: 1, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openFolders(s, dir) },
+			{ key: "hub-bar-ws", label: wsName({ directory: dir }) + " — " + summary, help: dir + " — " + summary, gap: 4, align: "center", px: 5, py: 1, radius: 5, hover: "surface-2", press: "surface-3", onPress: () => openFolders(s, dir) },
 			[
 				ui.box({ key: "hub-ws-iconbox", w: 16, h: 16, center: true, shrink: false, loop: anim("blink:3:0.55") }, [
 					ui.icon("workspace-pulse", { key: "hub-ws-icon", size: 14, color: "icon-base" }),
@@ -1600,6 +1653,7 @@ echo "updated $dir"`;
 				ui.box({ key: "hub-ws-chevronbox", w: 14, h: 16, center: true, shrink: false }, [
 					ui.icon("chevron-down", { key: "hub-ws-chevron", size: 10, color: "icon-weak" }),
 				]),
+				badge ? txt(badge, { key: "hub-ws-badge", size: 10, color: attention ? "status-warning" : "text-muted", noWrap: true, help: summary }) : null,
 			],
 		);
 	}
@@ -4422,6 +4476,7 @@ echo "updated $dir"`;
 	try {
 		sessions.Changed.Connect((session) => {
 			watchSession(session);
+			wsSchedule();
 			try {
 				if (session && session.id && session.id === sessions.Routed()?.id) syncPower(session);
 			} catch (_) {}
@@ -4431,6 +4486,7 @@ echo "updated $dir"`;
 	try {
 		sessions.RoutedChanged.Connect((session) => {
 			syncPower(session);
+			wsRefresh(true);
 			refresh();
 		});
 	} catch (_) {}
@@ -4445,8 +4501,10 @@ echo "updated $dir"`;
 		});
 	} catch (_) {}
 
+	wsSchedule();
 	prefs.Changed.Connect(() => {
 		invalidateConf();
+		wsSchedule();
 		try { syncPower(sessions.Routed()); } catch (_) {}
 		refresh();
 		try {
